@@ -1,0 +1,101 @@
+-- Jupyter-like toolbar in the window bar, with clickable buttons.
+local api = vim.api
+
+local M = {}
+
+-- id is passed back by the click handler (the %N@ "minwid").
+local BUTTONS = {
+  { id = 1, icon = "▶", label = "Run", action = "run_and_next" },
+  { id = 2, icon = "▶▶", label = "Run all", action = "run_all" },
+  { id = 3, icon = "■", label = "Stop", action = "interrupt" },
+  { id = 4, icon = "↻", label = "Restart", action = "restart" },
+  { id = 5, icon = "✕", label = "Clear", action = "clear" },
+  { id = 6, icon = "+", label = "Cell", action = "new_below" },
+}
+local TYPE_BUTTON, KERNEL_BUTTON = 7, 8
+
+local KERNEL_MENU = {
+  { "Interrupt", "interrupt" },
+  { "Restart", "restart" },
+  { "Restart & run all", "restart_run_all" },
+  { "Clear all outputs", "clear_all" },
+  { "Shut down kernel", "shutdown" },
+}
+
+-- The width a full toolbar needs; narrower windows get icons only.
+local FULL_WIDTH = 78
+
+local function button(id, text, hl)
+  return ("%%%d@v:lua.FolioToolbarClick@%%#%s# %s %%X%%#FolioToolbar# "):format(id, hl or "FolioToolbarButton", text)
+end
+
+--- 'winbar' expression for notebook windows.
+function M.render()
+  -- statusline_winid isn't set when :redrawstatus evaluates the bar
+  local win = vim.g.statusline_winid or api.nvim_get_current_win()
+  local folio = require("folio")
+  local bst = folio.buffers[api.nvim_win_get_buf(win)]
+  if not bst then
+    return ""
+  end
+  local compact = api.nvim_win_get_width(win) < FULL_WIDTH
+
+  local parts = { "%#FolioToolbar# " }
+  for _, b in ipairs(BUTTONS) do
+    parts[#parts + 1] = button(b.id, compact and b.icon or (b.icon .. " " .. b.label))
+  end
+  local cell_type = bst.active_type == "markdown" and "Markdown" or "Code"
+  parts[#parts + 1] = button(TYPE_BUTTON, (compact and cell_type:sub(1, 2) or cell_type) .. " ▾")
+
+  local state = bst.kernel and bst.kernel.state or "stopped"
+  parts[#parts + 1] = "%="
+  parts[#parts + 1] = ("%%%d@v:lua.FolioToolbarClick@%%#FolioMuted#%s %%#%s#● %s %%X"):format(
+    KERNEL_BUTTON,
+    compact and "" or bst.kernel_name,
+    require("folio.ui").kernel_hl(state),
+    state
+  )
+  return table.concat(parts)
+end
+
+M.EXPR = "%{%v:lua.require'folio.toolbar'.render()%}"
+
+--- Run a toolbar action on the current buffer.
+function M.press(id)
+  local A = require("folio").actions
+  for _, b in ipairs(BUTTONS) do
+    if b.id == id then
+      return A[b.action]()
+    end
+  end
+  if id == TYPE_BUTTON then
+    return A.toggle_type()
+  elseif id == KERNEL_BUTTON then
+    vim.ui.select(KERNEL_MENU, {
+      prompt = "Kernel",
+      format_item = function(item)
+        return item[1]
+      end,
+    }, function(item)
+      if item then
+        A[item[2]]()
+      end
+    end)
+  end
+end
+
+-- Click handler for the %@ regions; clicks go to the window whose bar was clicked.
+function _G.FolioToolbarClick(id, _, _, _)
+  local pos = vim.fn.getmousepos()
+  if pos.winid ~= 0 and pos.winid ~= api.nvim_get_current_win() then
+    api.nvim_set_current_win(pos.winid)
+  end
+  M.press(id)
+end
+
+--- Show the toolbar in `win` for the notebook buffer only (window-local to that buffer).
+function M.attach(win)
+  vim.wo[win][0].winbar = M.EXPR
+end
+
+return M
