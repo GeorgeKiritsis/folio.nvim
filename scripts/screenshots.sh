@@ -90,7 +90,7 @@ run_all() { # run_all LAST_HEADER LAST_OUTPUT: run everything, wait for the last
 session box 60 lorenz "plot = { width = 96, max_height = 30 }"
 keys ':NbRunAll' Enter
 wait_for "Lorenz attractor⠀"
-keys 'gg' && shot plot
+keys 'gg' && shot hero
 
 session box "$H"
 run_all "In \[6\]" "ZeroDivisionError: division by zero"

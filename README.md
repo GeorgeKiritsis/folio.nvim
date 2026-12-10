@@ -25,7 +25,7 @@
   <a href="#roadmap">Roadmap</a>
 </p>
 
-![the Lorenz attractor drawn in braille, colored along time, under its notebook cell](docs/screenshots/plot.png)
+![the Lorenz attractor drawn in braille, colored along time, under its notebook cell](docs/screenshots/hero.png)
 
 <p align="center"><sub>The Lorenz attractor from <a href="examples/lorenz.ipynb"><code>examples/lorenz.ipynb</code></a>, drawn with braille characters right under its cell.</sub></p>
 
