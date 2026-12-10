@@ -121,6 +121,45 @@ def test_vector_survives_odd_data():
     plt.close(fig)
 
 
+def test_vector_extras():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    ax.errorbar(range(5), range(5), yerr=0.5)
+    ax.axhline(2, color="red")
+    ax.annotate("peak", (3, 3))
+    assert folio_braille.supports(fig)
+    text = "\n".join("".join(t for t, _ in row) for row in folio_braille.render_figure(fig, 60, 16)["segments"])
+    plt.close(fig)
+    assert "peak" in text, text
+
+
+def test_unsupported_figures_fall_back_to_raster():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    cases = {
+        "imshow": lambda ax: ax.imshow([[0, 1], [1, 0]]),
+        "pie": lambda ax: ax.pie([1, 2]),
+        "fill_between": lambda ax: ax.fill_between([0, 1], [0, 1]),
+        "contour": lambda ax: ax.contour([[0, 1], [1, 2]]),
+    }
+    for name, draw in cases.items():
+        fig, ax = plt.subplots()
+        draw(ax)
+        assert not folio_braille.supports(fig), name
+        plt.close(fig)
+    fig = plt.figure()
+    fig.add_subplot(projection="3d")
+    assert not folio_braille.supports(fig), "3d"
+    plt.close(fig)
+
+
 def test_height_is_capped():
     from PIL import Image
 

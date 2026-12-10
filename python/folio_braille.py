@@ -184,16 +184,41 @@ def _ticks(axis, lo, hi):
     return list(zip(locs, labels))
 
 
-def _draw_axes(canvas, ax, rect):
-    import numpy as np
-    from matplotlib.collections import PathCollection
+def supports(fig):
+    """True if every artist in the figure can be drawn as vectors.
+
+    Anything else (images, filled areas, contours, pies, 3D/polar axes...) is left to
+    the raster path, which shows everything, just less sharply.
+    """
+    from matplotlib.collections import LineCollection, PathCollection
     from matplotlib.patches import Rectangle
+
+    for ax in fig.axes:
+        if not ax.get_visible():
+            continue
+        if ax.name != "rectilinear" or ax.images:
+            return False
+        for coll in ax.collections:
+            if coll.get_visible() and type(coll) not in (PathCollection, LineCollection):
+                return False
+        for patch in ax.patches:
+            if patch.get_visible() and not isinstance(patch, Rectangle):
+                return False
+    return True
+
+
+def _draw_axes(canvas, ax, rect, renderer=None):
+    import numpy as np
+    from matplotlib.collections import LineCollection, PathCollection
+    from matplotlib.patches import Rectangle
+    from matplotlib.transforms import IdentityTransform
 
     x0, y0, x1, y1 = rect
     title = ax.get_title()
     top = y0 + (1 if title else 0)
     bottom = y1 - 2 - (1 if ax.get_xlabel() else 0)  # last plot row; x tick labels go below it
     to_axes = ax.transScale + ax.transLimits  # data -> 0..1 (handles log scales)
+    from_display = ax.transAxes.inverted()  # display -> 0..1
 
     yticks = _ticks(ax.yaxis, *ax.get_ylim())
     label_w = max((len(t) for _, t in yticks), default=0)
@@ -207,8 +232,10 @@ def _draw_axes(canvas, ax, rect):
     Y0, Y1 = top * 4, bottom * 4 + 2  # the frame takes the lowest dot row of `bottom`
     span_x, span_y = X1 - X0, Y1 - Y0
 
-    def dots(xy):
-        uv = to_axes.transform(np.asarray(xy, dtype=float).reshape(-1, 2))
+    def dots(xy, transform):
+        """Points in the artist's own coordinates -> dot positions (and which are finite)."""
+        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+        uv = from_display.transform(transform.transform(xy))
         px = X0 + uv[:, 0] * span_x
         py = Y1 - uv[:, 1] * span_y
         ok = np.isfinite(px) & np.isfinite(py)
@@ -224,8 +251,7 @@ def _draw_axes(canvas, ax, rect):
     # Bars / histograms: filled rectangles.
     for patch in ax.patches:
         if isinstance(patch, Rectangle) and patch.get_visible():
-            bx, by = patch.get_x(), patch.get_y()
-            px, py, ok = dots([(bx, by), (bx + patch.get_width(), by + patch.get_height())])
+            px, py, ok = dots(patch.get_path().vertices, patch.get_transform())
             if ok.all():
                 color = _mpl_hex(patch.get_facecolor())
                 for x in range(min(px), max(px) + 1):
@@ -236,7 +262,7 @@ def _draw_axes(canvas, ax, rect):
     for ln in ax.get_lines():
         if not ln.get_visible():
             continue
-        px, py, ok = dots(ln.get_xydata())
+        px, py, ok = dots(ln.get_xydata(), ln.get_transform())  # also axhline & co
         color = _mpl_hex(ln.get_color())
         connect = ln.get_linestyle() not in ("None", "", " ")
         for i in range(len(px)):
@@ -253,12 +279,34 @@ def _draw_axes(canvas, ax, rect):
             offsets = coll.get_offsets()
             if len(offsets) == 0:
                 continue
-            px, py, ok = dots(offsets)
+            px, py, ok = dots(offsets, coll.get_offset_transform())
             faces = coll.get_facecolors()
             for i in range(len(px)):
                 if ok[i]:
                     rgba = faces[i % len(faces)] if len(faces) else (0, 0, 0, 1)
                     plot(px[i], py[i], _mpl_hex(rgba[:3]))
+
+    # errorbar / vlines / hlines
+    for coll in ax.collections:
+        if isinstance(coll, LineCollection) and coll.get_visible():
+            colors = coll.get_colors()
+            for k, seg in enumerate(coll.get_segments()):
+                px, py, ok = dots(seg, coll.get_transform())
+                color = _mpl_hex(colors[k % len(colors)][:3]) if len(colors) else None
+                for i in range(1, len(px)):
+                    if ok[i] and ok[i - 1]:
+                        canvas.line(px[i - 1], py[i - 1], px[i], py[i], color, plot)
+
+    # text() / annotate(): placed where matplotlib drew them (annotations only know
+    # their position after a draw)
+    for t in ax.texts if renderer is not None else ():
+        text = t.get_text()
+        if not t.get_visible() or not text or "\n" in text:
+            continue
+        bb = t.get_window_extent(renderer)
+        px, py, ok = dots([(bb.x0, (bb.y0 + bb.y1) / 2)], IdentityTransform())  # already display coords
+        if ok[0]:
+            canvas.text(max(left, int(px[0] // 2)), int(py[0] // 4), text[: right - left])
 
     # Frame: left and bottom axis lines.
     for y in range(Y0, Y1 + 1):
@@ -309,9 +357,14 @@ def render_figure(fig, width=80, max_height=24):
     w_px, h_px = fig.bbox.width, fig.bbox.height
     width, height = fit(width, max_height, w_px, h_px)
     canvas = Canvas(width, height)
+    try:
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+    except Exception:  # noqa: BLE001 - texts are optional
+        renderer = None
     if fig._suptitle is not None and fig._suptitle.get_text():
         canvas.text(max(0, (width - len(fig._suptitle.get_text())) // 2), 0, fig._suptitle.get_text())
     for ax in fig.axes:
         if ax.get_visible() and ax.axison:
-            _draw_axes(canvas, ax, _ax_rect(ax, width, height))
+            _draw_axes(canvas, ax, _ax_rect(ax, width, height), renderer)
     return {"segments": canvas.segments(), "width": width, "height": height}

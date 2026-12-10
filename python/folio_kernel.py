@@ -25,6 +25,8 @@ def install(width=80, max_height=24):
         print_method = ObjectName("_repr_folio_braille_")
 
     def render(fig):
+        if not folio_braille.supports(fig):
+            return None  # no vector version: the editor rasterizes the PNG instead
         return json.dumps(folio_braille.render_figure(fig, width, max_height))
 
     try:
