@@ -1,0 +1,107 @@
+"""Braille plotting tests.
+
+    .venv/bin/python tests/test_braille.py
+"""
+
+import base64
+import io
+import math
+import os
+import struct
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "python"))
+
+import folio_braille  # noqa: E402
+from folio_braille import Canvas  # noqa: E402
+
+
+def f32(x):
+    """Round to float32, like the C reference does after each f32 operation."""
+    return struct.unpack("f", struct.pack("f", x))[0]
+
+
+def c_sine():
+    """main() from tests/fixtures/sine.c, ported with float32 arithmetic."""
+    N, PI = 16, 3.14159265358979323
+    canvas = Canvas(60, 20)
+    xs = [f32(2.0 * PI * i / (N - 1)) for i in range(N)]
+    ys = [f32(math.sin(x)) for x in xs]
+    xscale = f32(f32(canvas.width * 2) / (2.0 * PI))
+    yscale = f32(-(canvas.height * 2))
+    x0 = int(f32(xs[0] * xscale))
+    y0 = int(f32(f32(ys[0] - 1.0) * yscale))
+    for i in range(1, N):
+        x1 = int(f32(xs[i] * xscale))
+        y1 = int(f32(f32(ys[i] - 1.0) * yscale))
+        canvas.line(x0, y0, x1, y1)
+        x0, y0 = x1, y1
+    return "\n".join(canvas.rows()) + "\n"
+
+
+def png_of(fig):
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def test_matches_c_reference():
+    with open(os.path.join(ROOT, "tests", "fixtures", "sine.txt"), encoding="utf-8") as f:
+        expected = f.read()
+    assert c_sine() == expected, "port differs from the C output"
+
+
+def test_blank_image():
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 100), "white").save(buf, format="PNG")
+    out = folio_braille.from_png(base64.b64encode(buf.getvalue()).decode(), 40, 20)
+    text = "".join(seg[0] for row in out["segments"] for seg in row)
+    assert set(text) == {"⠀"}, set(text)
+
+
+def test_raster_plot():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(6.4, 4.8))
+    xs = [i / 50 * 2 * math.pi for i in range(51)]
+    ax.plot(xs, [math.sin(x) for x in xs])
+    out = folio_braille.from_png(png_of(fig), 80, 24)
+    plt.close(fig)
+
+    assert out["width"] <= 80 and out["height"] <= 24, out
+    assert len(out["segments"]) == out["height"]
+    for row in out["segments"]:
+        assert sum(len(t) for t, _ in row) == out["width"]
+    dots = sum(1 for row in out["segments"] for t, _ in row for ch in t if ch != "⠀")
+    assert dots > 100, dots
+    colors = {c for row in out["segments"] for _, c in row if c}
+    assert any(c.startswith("#") for c in colors), "the blue line should keep its color"
+
+
+def test_height_is_capped():
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 1000), "black").save(buf, format="PNG")
+    out = folio_braille.from_png(base64.b64encode(buf.getvalue()).decode(), 80, 10)
+    assert out["height"] == 10 and out["width"] < 80, out
+
+
+if __name__ == "__main__":
+    failed = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print("ok   " + name)
+            except Exception as e:  # noqa: BLE001
+                failed += 1
+                print(f"FAIL {name}: {e!r}")
+    print("ALL PASSED" if not failed else f"{failed} FAILED")
+    sys.exit(1 if failed else 0)
