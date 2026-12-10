@@ -1,7 +1,7 @@
 # folio.nvim
 
-Jupyter notebooks inside Neovim, with a notebook-like UI: cell bars with `In [n]`,
-inline outputs, kernel status, and plots drawn in braille right in the buffer.
+Jupyter notebooks inside Neovim, with a notebook-like UI: rounded cell frames with
+`In [n]`, inline outputs, kernel status, and plots drawn in braille right in the buffer.
 You edit with real Vim the whole time (motions, registers, macros, LSP, treesitter).
 
 ![a matplotlib plot rendered in braille under its cell](docs/screenshots/plot.png)
@@ -29,14 +29,19 @@ Image outputs are drawn with braille characters (each one is a 2×4 grid of dots
 they work in any terminal, over ssh and inside tmux.
 
 - **matplotlib figures** are drawn as vectors: lines with Bresenham, real tick labels,
-  title and legend, in the line colors. folio adds a `text/x-folio-braille` output next
-  to the usual `image/png`. Jupyter ignores it, so the notebook stays compatible.
+  title and legend, in the line colors. This covers `plot`, `scatter`, `bar`/`hist`,
+  `errorbar`, `vlines`/`hlines`, `axhline`/`axvline`, `text`/`annotate`, subplots and
+  log scales. folio adds a `text/x-folio-braille` output next to the usual `image/png`.
+  Jupyter ignores it, so the notebook stays compatible.
+- Figures with anything else (`imshow`, `pie`, `fill_between`, `contour`, 3D, polar…)
+  are rasterized instead, so nothing goes missing.
 - **Any other image** (seaborn, PIL, PNGs already saved in the notebook) is rasterized
   to braille. This needs `pillow` and `numpy` next to `jupyter_client`.
 - Saved plots show up as soon as you open the notebook, without starting a kernel.
 
 ```lua
 opts = {
+  style = "box",      -- rounded frames like Jupyter; "bar" for a bar above each cell
   images = "braille", -- or "placeholder" to show just [image/png]
   plot = {
     width = 80,       -- max width in characters, shrinks with the window
@@ -108,6 +113,10 @@ checks that the port draws byte-for-byte the same sine wave.
 
 Screenshots are generated with `scripts/screenshots.sh` (needs tmux and
 [freeze](https://github.com/charmbracelet/freeze)).
+
+## License
+
+[MIT](LICENSE)
 
 ## Roadmap
 

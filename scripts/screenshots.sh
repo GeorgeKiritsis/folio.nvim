@@ -45,7 +45,20 @@ shot() { # shot NAME: freeze the current screen into docs/screenshots/NAME.png
   sleep 0.5
   keys ':nohlsearch | echo ""' Enter
   sleep 0.3
-  "${TMUX_CMD[@]}" capture-pane -t shot -e -p > "$TMP/$1.ansi"
+  # tmux only emits a color when it changes, so it carries over line breaks;
+  # freeze resets at each line, so repeat the active SGR state at every line start
+  "${TMUX_CMD[@]}" capture-pane -t shot -e -p | python3 -c '
+import re, sys
+state = []
+for line in sys.stdin.read().split("\n"):
+    prefix = "".join(state)
+    for params in re.findall(r"\x1b\[([0-9;]*)m", line):
+        if params in ("", "0"):
+            state = []
+        else:
+            state.append("\x1b[" + params + "m")
+    print(prefix + line)
+' > "$TMP/$1.ansi"
   freeze -o "$OUT/$1.png" --window --padding 20 --margin 0 --border.radius 8 \
     --background "$BG" --shadow.blur 0 \
     --font.file "$FONT" --font.family "$FONT_FAMILY" --font.size 14 --font.ligatures=false --line-height 1.2 < "$TMP/$1.ansi"
