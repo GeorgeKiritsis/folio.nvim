@@ -10,13 +10,13 @@ local SIDECAR = vim.fs.joinpath(
   "folio_sidecar.py"
 )
 
---- opts: { python, name, cwd, plot = {width, max_height} | nil, on_event = function(event) }
+--- opts: { python, name, cwd, display = {plot, table} | nil, on_event = function(event) }
 function M.new(opts)
   return setmetatable({
     python = opts.python,
     name = opts.name or "python3",
     cwd = opts.cwd,
-    plot = opts.plot,
+    display = opts.display,
     on_event = opts.on_event,
     state = "stopped",
     next_req = 0,
@@ -94,7 +94,7 @@ function Kernel:start()
   if self.job and not self.started then
     self.started = true
     self.state = "starting"
-    self:send({ op = "start", kernel = self.name, cwd = self.cwd, plot = self.plot })
+    self:send({ op = "start", kernel = self.name, cwd = self.cwd, display = self.display })
   end
 end
 

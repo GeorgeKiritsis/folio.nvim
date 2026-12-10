@@ -143,6 +143,38 @@ vim.cmd("edit!")
 cells = folio.cells(buf)
 check("reload keeps outputs", #folio.buffers[buf].cells[cells[2].key].outputs == 1)
 
+-- 9b. toolbar ---------------------------------------------------------------
+local function winbar()
+  return vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true, maxwidth = 120 }).str
+end
+vim.o.columns = 120
+check("toolbar shows its buttons", winbar():find("Run all", 1, true) ~= nil, winbar())
+check("toolbar shows the kernel state", winbar():find("idle", 1, true) ~= nil, winbar())
+local n_before = #folio.cells(buf)
+FolioToolbarClick(6, 1, "l", "    ") -- "+ Cell"
+vim.cmd("stopinsert")
+check("toolbar + Cell adds a cell", #folio.cells(buf) == n_before + 1)
+vim.cmd("silent undo")
+
+-- 9c. pandas tables ------------------------------------------------------------
+vim.api.nvim_buf_set_lines(buf, -1, -1, false, { "# %%", "import pandas as pd", "pd.DataFrame({'a': range(100), 'b': 0.5})" })
+vim.api.nvim_win_set_cursor(0, { vim.api.nvim_buf_line_count(buf), 0 })
+folio.actions.run()
+wait_idle(buf)
+local function virt_text()
+  local all = {}
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, require("folio.ui").ns, 0, -1, { details = true })) do
+    for _, vl in ipairs(m[4].virt_lines or {}) do
+      all[#all + 1] = table.concat(vim.tbl_map(function(c) return c[1] end, vl))
+    end
+  end
+  return table.concat(all, "\n")
+end
+check("DataFrame drawn as a table", vim.wait(3000, function()
+  return virt_text():find("╭", 1, true) ~= nil and virt_text():find("100 rows × 2 columns", 1, true) ~= nil
+end), virt_text():sub(-400))
+check("long frame cut with ┆", virt_text():find("┆", 1, true) ~= nil)
+
 -- 10. saved plots show up in a fresh buffer without starting a kernel -------
 vim.cmd("bwipeout!")
 vim.cmd("edit " .. tmp)

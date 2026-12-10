@@ -1,7 +1,8 @@
 """folio sidecar: bridges Neovim (JSON lines over stdio) and a Jupyter kernel.
 
 Requests (stdin), one JSON object per line:
-    {"op": "start", "kernel": "python3", "cwd": "/path", "plot": {"width": 80, "max_height": 24}}
+    {"op": "start", "kernel": "python3", "cwd": "/path",
+     "display": {"plot": {"width": 80, "max_height": 24}, "table": {"max_rows": 20, "max_cols": 30}}}
     {"op": "execute", "req": 1, "code": "print(1)"}
     {"op": "interrupt"} | {"op": "restart"} | {"op": "shutdown"}
     {"op": "braille", "req": "b1", "png": "<base64>", "width": 80, "max_height": 24}
@@ -53,13 +54,13 @@ class Bridge:
         self.jobs = queue.Queue()
         self.gen = 0  # bumped on restart so in-flight executions bail out
         self.state = None
-        self.plot = None  # braille options for matplotlib figures, None = off
+        self.display = None  # options for folio_kernel.install(), None = off
         self.worker = threading.Thread(target=self._work, daemon=True)
 
     # -- kernel lifecycle ---------------------------------------------------
 
-    def start(self, kernel, cwd, plot=None):
-        self.plot = plot
+    def start(self, kernel, cwd, display=None):
+        self.display = display
         self._status("starting")
         try:
             self.km = KernelManager(kernel_name=kernel)
@@ -99,8 +100,8 @@ class Bridge:
             self.km = None
 
     def _install(self):
-        """Teach a Python kernel to render matplotlib figures as braille too."""
-        if not self.plot or self.km.kernel_spec.language.lower() != "python":
+        """Teach a Python kernel the extra outputs (braille figures, tables)."""
+        if not self.display or self.km.kernel_spec.language.lower() != "python":
             return
         code = "\n".join([
             "def _folio_install():",
@@ -108,7 +109,8 @@ class Bridge:
             f"    sys.path.insert(0, {HERE!r})",
             "    try:",
             "        import folio_kernel",
-            f"        folio_kernel.install({int(self.plot.get('width', 80))}, {int(self.plot.get('max_height', 24))})",
+            "        import json",
+            f"        folio_kernel.install(**json.loads({json.dumps(self.display)!r}))",
             "    except Exception:",
             "        pass",
             "    finally:",
@@ -244,7 +246,7 @@ def main():
             continue
         op = req.get("op")
         if op == "start":
-            bridge.start(req.get("kernel") or "python3", req.get("cwd"), req.get("plot"))
+            bridge.start(req.get("kernel") or "python3", req.get("cwd"), req.get("display"))
         elif op == "execute":
             bridge.jobs.put(req)
         elif op == "interrupt":

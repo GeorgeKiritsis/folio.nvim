@@ -2,6 +2,7 @@ local api = vim.api
 local nb = require("folio.notebook")
 local ui = require("folio.ui")
 local Kernel = require("folio.kernel")
+local toolbar = require("folio.toolbar")
 
 local M = {}
 
@@ -9,6 +10,7 @@ M.config = {
   python = nil, -- python with jupyter_client; defaults to $VIRTUAL_ENV, g:python3_host_prog, python3
   max_output_lines = 30,
   style = "box", -- "box": rounded frames like Jupyter, "bar": a bar above each cell
+  toolbar = true, -- clickable Run / Stop / Restart / ... buttons in the window bar
   images = "braille", -- "braille" | "placeholder"
   plot = {
     width = 80, -- max plot width in characters (shrinks with the window)
@@ -16,6 +18,12 @@ M.config = {
     -- "auto": matplotlib figures drawn as vectors (sharp lines, real tick labels),
     -- everything else rasterized; "raster": rasterize everything
     mode = "auto",
+  },
+  -- pandas DataFrames / Series as tables; false to show pandas' own text instead
+  tables = {
+    max_rows = 20, -- longer frames show the first and last rows around a ┆
+    max_cols = 30, -- wider frames show the first and last columns around a …
+    max_cell_width = 30,
   },
   keymaps = {
     run_and_next = { "<S-CR>", "<leader>nn" },
@@ -119,6 +127,7 @@ function M.active_cell(buf, cells)
   end
   local cell, idx = cell_at(cells, api.nvim_win_get_cursor(win)[1] - 1)
   bst.active_rows = cell and { cell.header or cell.first, math.max(cell.last, cell.header or cell.first) }
+  bst.active_type = cell and cell.type
   return idx
 end
 
@@ -194,6 +203,9 @@ function M.render(buf)
       ui.render(buf, bst, cells, M.config, function(data, mime, width)
         return get_plot(buf, data, mime, width)
       end, active)
+      if M.config.toolbar then
+        vim.cmd.redrawstatus({ bang = true }) -- kernel state / cell type in the toolbar
+      end
     end
   end, 15)
 end
@@ -252,10 +264,16 @@ function kernel(buf)
       python = python(),
       name = bst.kernel_name,
       cwd = vim.fn.fnamemodify(bst.path, ":p:h"),
-      plot = M.config.images == "braille" and M.config.plot.mode ~= "raster" and {
-        width = M.config.plot.width,
-        max_height = M.config.plot.max_height,
-      } or nil,
+      display = {
+        plot = M.config.images == "braille" and M.config.plot.mode ~= "raster" and {
+          width = M.config.plot.width,
+          max_height = M.config.plot.max_height,
+        } or vim.NIL,
+        table = M.config.tables and {
+          max_rows = M.config.tables.max_rows,
+          max_cols = M.config.tables.max_cols,
+        } or vim.NIL,
+      },
       on_event = function(ev)
         on_event(buf, ev)
       end,
@@ -269,6 +287,7 @@ local function run_cell(buf, cell)
     return
   end
   local bst = M.buffers[buf]
+  bst.closing = false
   local code = table.concat(content(buf, cell), "\n")
   if not cell.key then
     return vim.notify("folio: add a `# %%` header above this code to run it", vim.log.levels.WARN)
@@ -348,6 +367,20 @@ function A.restart()
   M.render(buf)
 end
 
+function A.restart_run_all()
+  -- the bridge handles requests in order, so the cells run on the fresh kernel
+  A.restart()
+  A.run_all()
+end
+
+function A.shutdown()
+  local bst = M.buffers[api.nvim_get_current_buf()]
+  if bst.kernel then
+    bst.closing = true -- no "bridge exited" error for this one
+    bst.kernel:shutdown(1000)
+  end
+end
+
 function A.clear()
   local buf = api.nvim_get_current_buf()
   local cell = current(buf)
@@ -375,7 +408,14 @@ function A.output()
   local st = cell.key and M.buffers[buf].cells[cell.key] or {}
   local lines = {}
   for _, l in ipairs(ui.output_lines(st.outputs, M.config)) do
-    if l.image then
+    if l.table then
+      -- every column the kernel sent; the split doesn't wrap, so scroll sideways
+      for _, chunks in ipairs(ui.table_lines(l.table, math.huge, math.huge)) do
+        lines[#lines + 1] = table.concat(vim.tbl_map(function(c)
+          return c[1]
+        end, chunks))
+      end
+    elseif l.image then
       local plot = get_plot(buf, l.image, l.mime, ui.plot_width(buf, M.config))
       for _, row in ipairs(plot and plot.segments or { { { "[plot rendering…]" } } }) do
         lines[#lines + 1] = table.concat(vim.tbl_map(function(seg)
@@ -393,6 +433,7 @@ function A.output()
   local out = api.nvim_get_current_buf()
   api.nvim_buf_set_lines(out, 0, -1, false, lines)
   vim.bo[out].buftype, vim.bo[out].bufhidden, vim.bo[out].modifiable = "nofile", "wipe", false
+  vim.wo.wrap = false
   api.nvim_buf_set_name(out, ("folio://output/%d/%d"):format(buf, cell.key))
   vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = out })
 end
@@ -474,6 +515,8 @@ local COMMANDS = {
   NbRestart = A.restart,
   NbClear = A.clear,
   NbClearAll = A.clear_all,
+  NbRestartRunAll = A.restart_run_all,
+  NbShutdown = A.shutdown,
   NbOutput = A.output,
   NbNewBelow = A.new_below,
   NbNewAbove = A.new_above,
@@ -547,6 +590,9 @@ local function attach(buf)
     callback = function()
       vim.wo.conceallevel = 2
       vim.wo.concealcursor = ""
+      if M.config.toolbar then
+        toolbar.attach(api.nvim_get_current_win())
+      end
       M.render(buf)
     end,
   })
@@ -618,6 +664,9 @@ function M.open(buf, path)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     vim.wo[win].conceallevel = 2
     vim.wo[win].concealcursor = ""
+    if M.config.toolbar then
+      toolbar.attach(win)
+    end
   end
   M.render(buf)
 end

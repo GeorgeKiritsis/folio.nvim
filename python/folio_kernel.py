@@ -1,40 +1,65 @@
-"""Loaded inside the Jupyter kernel: adds a braille rendering of matplotlib figures.
+"""Loaded inside the Jupyter kernel: extra outputs that folio knows how to draw.
 
-Figures shown with the inline backend then carry a "text/x-folio-braille" output next to
-image/png. Jupyter ignores the unknown mimetype, so notebooks stay compatible.
+- "text/x-folio-braille": matplotlib figures drawn in braille, next to image/png
+- "text/x-folio-table": pandas DataFrames / Series as a compact table, next to text/html
+
+Jupyter ignores unknown mimetypes, so notebooks stay compatible.
 """
 
 import json
 
 import folio_braille
+import folio_table
 
-MIME = "text/x-folio-braille"
+PLOT_MIME = "text/x-folio-braille"
+TABLE_MIME = "text/x-folio-table"
 
 
-def install(width=80, max_height=24):
-    from IPython import get_ipython
+def _formatter(mime, method):
     from IPython.core.formatters import BaseFormatter
     from traitlets import ObjectName, Unicode
 
+    class Formatter(BaseFormatter):
+        format_type = Unicode(mime)
+        print_method = ObjectName(method)
+
+    return Formatter
+
+
+def install(plot=None, table=None):
+    """plot: {"width", "max_height"} or None; table: {"max_rows", "max_cols"} or None."""
+    from IPython import get_ipython
+
     ip = get_ipython()
-    if ip is None or MIME in ip.display_formatter.formatters:
+    if ip is None:
         return
+    formatters = ip.display_formatter.formatters
 
-    class BrailleFormatter(BaseFormatter):
-        format_type = Unicode(MIME)
-        print_method = ObjectName("_repr_folio_braille_")
+    if plot and PLOT_MIME not in formatters:
+        try:
+            from matplotlib.figure import Figure
+        except ImportError:
+            Figure = None
+        if Figure is not None:
+            def render(fig):
+                if not folio_braille.supports(fig):
+                    return None  # no vector version: the editor rasterizes the PNG instead
+                return json.dumps(folio_braille.render_figure(fig, plot["width"], plot["max_height"]))
 
-    def render(fig):
-        if not folio_braille.supports(fig):
-            return None  # no vector version: the editor rasterizes the PNG instead
-        return json.dumps(folio_braille.render_figure(fig, width, max_height))
+            # A repr method instead of fmt.for_type(): importing pyplot runs IPython's
+            # select_figure_formats(), which pops Figure from every formatter's registry.
+            Figure._repr_folio_braille_ = render
+            formatters[PLOT_MIME] = _formatter(PLOT_MIME, "_repr_folio_braille_")(parent=ip.display_formatter)
 
-    try:
-        from matplotlib.figure import Figure
-    except ImportError:
-        return
+    if table and TABLE_MIME not in formatters:
+        fmt = _formatter(TABLE_MIME, "_repr_folio_table_")(parent=ip.display_formatter)
 
-    # A repr method instead of fmt.for_type(): importing pyplot runs IPython's
-    # select_figure_formats(), which pops Figure from every formatter's registry.
-    Figure._repr_folio_braille_ = render
-    ip.display_formatter.formatters[MIME] = BrailleFormatter(parent=ip.display_formatter)
+        def render_table(obj):
+            return json.dumps(folio_table.table(obj, table["max_rows"], table["max_cols"]))
+
+        # by name, so pandas is only imported if the notebook uses it; pandas 3 reports
+        # __module__ = "pandas", older versions the defining module
+        for module in ("pandas", "pandas.core.frame", "pandas.core.series"):
+            fmt.for_type_by_name(module, "DataFrame", render_table)
+            fmt.for_type_by_name(module, "Series", render_table)
+        formatters[TABLE_MIME] = fmt

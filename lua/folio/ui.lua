@@ -23,6 +23,8 @@ local LINKS = {
   FolioKernelBusy = "DiagnosticWarn",
   FolioKernelDead = "DiagnosticError",
   FolioPlot = "Normal",
+  FolioToolbar = "WinBar",
+  FolioToolbarButton = "TabLine",
 }
 
 local color_groups = {}
@@ -39,6 +41,7 @@ function M.highlights()
       api.nvim_set_hl(0, group, { link = FG_ONLY[group] and "Comment" or link, default = true })
     end
   end
+  api.nvim_set_hl(0, "FolioTableHeader", { bold = true, default = true })
   color_groups = {}
 end
 
@@ -58,6 +61,129 @@ end
 
 local RASTER = { "image/png", "image/jpeg" }
 M.VECTOR = "text/x-folio-braille" -- added by python/folio_kernel.py for matplotlib figures
+M.TABLE = "text/x-folio-table" -- added by python/folio_kernel.py for pandas objects
+
+local decoded_tables = setmetatable({}, { __mode = "k" })
+
+local function decode_table(data)
+  if decoded_tables[data] == nil then
+    local ok, t = pcall(vim.json.decode, nb.join(data[M.TABLE]))
+    decoded_tables[data] = ok and type(t) == "table" and t.rows and t or false
+  end
+  return decoded_tables[data] or nil
+end
+
+local dw = vim.fn.strdisplaywidth
+
+local function cut(s, w)
+  if dw(s) <= w then
+    return s
+  end
+  return vim.fn.strcharpart(s, 0, w - 1) .. "…"
+end
+
+local function pad(s, w, right)
+  local fill = string.rep(" ", w - dw(s))
+  return right and (fill .. s) or (s .. fill)
+end
+
+--- Box-drawn table as virtual lines (chunks), fitted to `width` columns.
+--- Columns that don't fit are replaced by one "…" column before the last one.
+function M.table_lines(t, width, max_cell)
+  local cols = { { name = t.index_name, index = true, cells = {} } }
+  for k, row in ipairs(t.rows) do
+    cols[1].cells[k] = row.index
+  end
+  for j, c in ipairs(t.columns) do
+    local col = c == vim.NIL and { name = "…", ellipsis = true, cells = {} }
+      or { name = c.name, numeric = c.numeric, cells = {} }
+    for k, row in ipairs(t.rows) do
+      col.cells[k] = row.cells[j]
+    end
+    cols[#cols + 1] = col
+  end
+  for _, col in ipairs(cols) do
+    col.name = cut(col.name, max_cell)
+    col.width = dw(col.name)
+    for k, v in ipairs(col.cells) do
+      col.cells[k] = cut(v, max_cell)
+      col.width = math.max(col.width, dw(col.cells[k]))
+    end
+  end
+
+  local function total(list)
+    local n = 1
+    for _, c in ipairs(list) do
+      n = n + c.width + 3
+    end
+    return n
+  end
+  local function with(list, ...)
+    return vim.list_extend(vim.list_slice(list), { ... })
+  end
+
+  local shown, clipped = cols, false
+  if total(cols) > width and #cols > 2 then
+    clipped = true
+    local last = cols[#cols]
+    local gap = { name = "…", ellipsis = true, width = 1, cells = {} }
+    for k in ipairs(t.rows) do
+      gap.cells[k] = "…"
+    end
+    shown = { cols[1] }
+    for j = 2, #cols - 1 do
+      if total(with(shown, cols[j], gap, last)) > width then
+        break
+      end
+      shown[#shown + 1] = cols[j]
+    end
+    if not shown[#shown].ellipsis then
+      shown[#shown + 1] = gap
+    end
+    if total(with(shown, last)) <= width then
+      shown[#shown + 1] = last
+    end
+  end
+
+  local B = "FolioBorder"
+  local function rule(l, m, r)
+    local parts = {}
+    for i, c in ipairs(shown) do
+      parts[i] = string.rep("─", c.width + 2)
+    end
+    return { { l .. table.concat(parts, m) .. r, B } }
+  end
+  local function line(get)
+    local chunks = { { "│", B } }
+    for _, c in ipairs(shown) do
+      local text, hl, right = get(c)
+      chunks[#chunks + 1] = { " " .. pad(text, c.width, right) .. " ", hl }
+      chunks[#chunks + 1] = { "│", B }
+    end
+    return chunks
+  end
+
+  local out = {
+    rule("╭", "┬", "╮"),
+    line(function(c)
+      return c.name, "FolioTableHeader", c.numeric
+    end),
+    rule("├", "┼", "┤"),
+  }
+  for k, row in ipairs(t.rows) do
+    out[#out + 1] = line(function(c)
+      local muted = c.index or c.ellipsis or row.skip
+      return c.cells[k], muted and "FolioMuted" or "FolioOutput", c.numeric
+    end)
+  end
+  out[#out + 1] = rule("╰", "┴", "╯")
+
+  local n_rows, n_cols = t.shape[1], t.shape[2]
+  if clipped or n_rows > #t.rows or n_cols > #t.columns then
+    out[#out + 1] = { { ("%d rows × %d columns"):format(n_rows, n_cols), "FolioMuted" } }
+  end
+  return out
+end
 
 local KERNEL_HL = {
   idle = "FolioKernelIdle",
@@ -67,6 +193,10 @@ local KERNEL_HL = {
   dead = "FolioKernelDead",
   error = "FolioKernelDead",
 }
+
+function M.kernel_hl(state)
+  return KERNEL_HL[state] or "FolioMuted"
+end
 
 --- Turn raw output text into display lines (strip ANSI, honour \r, expand tabs).
 local function text_lines(s)
@@ -83,6 +213,12 @@ local function text_lines(s)
 end
 
 local function data_lines(data, opts)
+  if opts.tables and data[M.TABLE] then
+    local t = decode_table(data)
+    if t then
+      return { { table = t } }
+    end
+  end
   if opts.images == "braille" then
     if data[M.VECTOR] and opts.plot.mode ~= "raster" then
       return { { image = data, mime = M.VECTOR } }
@@ -312,7 +448,13 @@ function M.render(buf, bst, cells, opts, get_plot, active)
       local max, shown, hidden = opts.max_output_lines, 0, 0
       local virt = below
       for _, l in ipairs(out) do
-        if l.image then
+        if l.table then
+          -- tables are already cut to max_rows, so they don't count towards max_output_lines
+          for _, tl in ipairs(M.table_lines(l.table, text_width(buf) - 2, opts.tables.max_cell_width)) do
+            table.insert(tl, 1, gutter)
+            virt[#virt + 1] = tl
+          end
+        elseif l.image then
           -- plots don't count towards max_output_lines
           vim.list_extend(virt, M.plot_lines(get_plot(l.image, l.mime, M.plot_width(buf, opts)), gutter))
         elseif shown < max then

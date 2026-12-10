@@ -160,6 +160,38 @@ def test_unsupported_figures_fall_back_to_raster():
     plt.close(fig)
 
 
+def test_table_small():
+    import pandas as pd
+    import folio_table
+
+    t = folio_table.table(pd.DataFrame({"name": ["a", "b"], "score": [1.5, 2.25], "n": [1, 2]}))
+    assert t["shape"] == [2, 3]
+    assert [c["name"] for c in t["columns"]] == ["name", "score", "n"]
+    assert [c["numeric"] for c in t["columns"]] == [False, True, True]
+    assert t["rows"][0]["cells"] == ["a", "1.50", "1"], t["rows"][0]  # same decimals per column
+
+
+def test_table_cut_both_ways():
+    import numpy as np
+    import pandas as pd
+    import folio_table
+
+    t = folio_table.table(pd.DataFrame(np.zeros((1000, 50))), max_rows=10, max_cols=6)
+    assert t["shape"] == [1000, 50]
+    assert len(t["rows"]) == 11 and t["rows"][5]["skip"] and t["rows"][5]["index"] == "┆"
+    assert t["rows"][-1]["index"] == "999"
+    assert len(t["columns"]) == 7 and t["columns"][3] is None
+    assert t["rows"][5]["cells"][3] == "…"
+
+
+def test_table_series():
+    import pandas as pd
+    import folio_table
+
+    t = folio_table.table(pd.Series([1, 2], index=["x", "y"], name="v"))
+    assert [c["name"] for c in t["columns"]] == ["v"] and t["rows"][1]["index"] == "y"
+
+
 def test_height_is_capped():
     from PIL import Image
 
