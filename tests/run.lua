@@ -1,0 +1,120 @@
+-- Headless integration test:
+--   FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/run.lua
+vim.opt.rtp:prepend(vim.fn.getcwd())
+vim.cmd("runtime plugin/folio.lua")
+local folio = require("folio")
+folio.setup({ python = vim.env.FOLIO_PYTHON })
+
+local failures = 0
+local function check(name, cond, extra)
+  print((cond and "ok   " or "FAIL ") .. name .. (cond and "" or ("  " .. vim.inspect(extra))))
+  if not cond then
+    failures = failures + 1
+  end
+end
+
+local function wait_idle(buf, ms)
+  return vim.wait(ms or 30000, function()
+    local bst = folio.buffers[buf]
+    return bst.kernel and bst.kernel.state == "idle" and next(bst.pending) == nil
+  end, 50)
+end
+
+local tmp = vim.fn.tempname() .. ".ipynb"
+vim.fn.writefile(vim.fn.readfile("examples/demo.ipynb"), tmp)
+
+-- 1. open ---------------------------------------------------------------
+vim.cmd("edit " .. tmp)
+local buf = vim.api.nvim_get_current_buf()
+local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+check("buffer starts with markdown header", lines[1] == "# %% [markdown]", lines[1])
+check("markdown is commented", lines[2] == "# # folio demo", lines[2])
+check("filetype python", vim.bo.filetype == "python")
+check("5 cells parsed", #folio.cells(buf) == 5)
+
+-- 2. round trip without edits is byte-identical to Jupyter's own format ----
+vim.cmd("silent write")
+local same = table.concat(vim.fn.readfile(tmp), "\n") == table.concat(vim.fn.readfile("examples/demo.ipynb"), "\n")
+check("round trip is byte-identical", same)
+check("not modified after write", not vim.bo.modified)
+
+-- 3. run a cell with execute_result ----------------------------------------
+local cells = folio.cells(buf)
+vim.api.nvim_win_set_cursor(0, { cells[2].first + 1, 0 })
+folio.actions.run_and_next()
+check("cursor moved to cell 3", vim.api.nvim_win_get_cursor(0)[1] == cells[3].first + 1)
+check("kernel became idle", wait_idle(buf))
+local st = folio.buffers[buf].cells[cells[2].key]
+check("execution count set", st.execution_count == 1, st)
+check("execute_result captured", st.outputs[1] and st.outputs[1].output_type == "execute_result", st.outputs)
+
+-- 4. streaming output is merged into one stream output ---------------------
+folio.actions.run()
+wait_idle(buf)
+st = folio.buffers[buf].cells[cells[3].key]
+check("stream merged", #st.outputs == 1 and st.outputs[1].text == "hello 0\nhello 1\nhello 2\n", st.outputs)
+
+-- 5. virtual lines render ----------------------------------------------------
+vim.wait(100)
+local marks = vim.api.nvim_buf_get_extmarks(buf, require("folio.ui").ns, 0, -1, { details = true })
+local virt = 0
+for _, m in ipairs(marks) do
+  if m[4].virt_lines and #m[4].virt_lines > 1 then
+    virt = virt + 1
+  end
+end
+check("output virt_lines rendered", virt >= 1, virt)
+
+-- 6. run all: error in cell 5 aborts nothing after it, earlier cells run ----
+vim.api.nvim_buf_set_lines(buf, -1, -1, false, { "# %%", "print('never')" })
+folio.actions.run_all()
+wait_idle(buf)
+cells = folio.cells(buf)
+local err = folio.buffers[buf].cells[cells[5].key]
+local after = folio.buffers[buf].cells[cells[6].key]
+check("error captured", err.outputs[1] and err.outputs[1].ename == "ZeroDivisionError", err.outputs)
+check("cell after error aborted", #after.outputs == 0 and not after.running and after.execution_count == nil, after)
+
+-- 7. interrupt ----------------------------------------------------------------
+vim.api.nvim_buf_set_lines(buf, cells[6].first, cells[6].first + 1, false, { "import time; time.sleep(30)" })
+vim.api.nvim_win_set_cursor(0, { cells[6].first + 1, 0 })
+folio.actions.run()
+vim.wait(1500)
+folio.actions.interrupt()
+check("interrupt finishes quickly", wait_idle(buf, 5000))
+after = folio.buffers[buf].cells[cells[6].key]
+check("KeyboardInterrupt shown", after.outputs[1] and after.outputs[1].ename == "KeyboardInterrupt", after.outputs)
+
+-- 8. toggle type + text objects ----------------------------------------------
+vim.api.nvim_win_set_cursor(0, { cells[3].first + 1, 0 })
+folio.actions.toggle_type()
+lines = vim.api.nvim_buf_get_lines(buf, cells[3].header, cells[3].header + 2, false)
+check("toggled to markdown", lines[1] == "# %% [markdown]" and lines[2] == "# for i in range(3):", lines)
+folio.actions.toggle_type()
+vim.api.nvim_win_set_cursor(0, { cells[3].first + 1, 0 })
+vim.cmd("normal yic")
+check("yic yanks cell body", vim.fn.getreg('"') == "for i in range(3):\n    print('hello', i)\n", vim.fn.getreg('"'))
+local n = #folio.cells(buf)
+vim.cmd("let &undolevels = &undolevels") -- close the undo block like typed input would
+vim.cmd("normal dac")
+check("dac deletes a cell", #folio.cells(buf) == n - 1)
+vim.cmd("normal u")
+check("undo restores the cell", #folio.cells(buf) == n)
+-- the restored header should still own its outputs
+cells = folio.cells(buf)
+st = folio.buffers[buf].cells[cells[3].key]
+check("undo keeps cell outputs", #st.outputs == 1, st)
+
+-- 9. save with outputs, reload ---------------------------------------------------
+vim.cmd("silent write")
+local saved = vim.json.decode(table.concat(vim.fn.readfile(tmp), "\n"))
+check("saved outputs", saved.cells[2].outputs[1].data["text/plain"] ~= nil, saved.cells[2])
+check("saved execution_count", type(saved.cells[2].execution_count) == "number", saved.cells[2].execution_count)
+check("saved ids kept", saved.cells[2].id == "a2")
+vim.cmd("edit!")
+cells = folio.cells(buf)
+check("reload keeps outputs", #folio.buffers[buf].cells[cells[2].key].outputs == 1)
+
+folio.buffers[buf].kernel:shutdown(3000)
+print(failures == 0 and "ALL PASSED" or (failures .. " FAILED"))
+vim.cmd(failures == 0 and "qa!" or "cq!")
