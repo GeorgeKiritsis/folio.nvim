@@ -8,6 +8,11 @@ local M = {}
 M.config = {
   python = nil, -- python with jupyter_client; defaults to $VIRTUAL_ENV, g:python3_host_prog, python3
   max_output_lines = 30,
+  images = "braille", -- "braille" | "placeholder"
+  plot = {
+    width = 80, -- max plot width in characters (shrinks with the window)
+    max_height = 24, -- max plot height in lines
+  },
   keymaps = {
     run_and_next = { "<S-CR>", "<leader>nn" },
     run = { "<C-CR>", "<leader>nr" },
@@ -110,6 +115,33 @@ local function content(buf, cell)
   return api.nvim_buf_get_lines(buf, cell.first, cell.last + 1, false)
 end
 
+local kernel -- defined below
+
+-- Hash of each image, keyed by its output `data` table (weak: never saved, never recomputed).
+local image_hash = setmetatable({}, { __mode = "k" })
+
+--- Cached braille plot for an image, or nil while it's rendered in the background.
+local function get_plot(buf, data, mime, width)
+  local bst = M.buffers[buf]
+  local png = nb.join(data[mime])
+  image_hash[data] = image_hash[data] or vim.fn.sha256(png)
+  local key = image_hash[data] .. ":" .. width
+  if bst.plots[key] then
+    return bst.plots[key]
+  end
+  if not bst.plots_pending[key] then
+    bst.plots_pending[key] = true
+    kernel(buf):braille(png, width, M.config.plot.max_height, function(ev)
+      bst.plots_pending[key] = nil
+      if ev.error ~= "bridge exited" then
+        bst.plots[key] = ev.error and { error = ev.error } or { segments = ev.segments }
+      end
+      M.render(buf)
+    end)
+  end
+  return bst.plots[key]
+end
+
 -- Rendering is debounced: output events can arrive in bursts.
 function M.render(buf)
   local bst = M.buffers[buf]
@@ -120,7 +152,9 @@ function M.render(buf)
   vim.defer_fn(function()
     bst.render_queued = false
     if api.nvim_buf_is_valid(buf) and M.buffers[buf] == bst then
-      ui.render(buf, bst, M.cells(buf), M.config)
+      ui.render(buf, bst, M.cells(buf), M.config, function(data, mime, width)
+        return get_plot(buf, data, mime, width)
+      end)
     end
   end, 15)
 end
@@ -172,7 +206,7 @@ local function on_event(buf, ev)
   M.render(buf)
 end
 
-local function kernel(buf)
+function kernel(buf)
   local bst = M.buffers[buf]
   if not bst.kernel then
     bst.kernel = Kernel.new({
@@ -296,9 +330,19 @@ function A.output()
   local buf = api.nvim_get_current_buf()
   local cell = current(buf)
   local st = cell.key and M.buffers[buf].cells[cell.key] or {}
-  local lines = vim.tbl_map(function(l)
-    return l[1]
-  end, ui.output_lines(st.outputs))
+  local lines = {}
+  for _, l in ipairs(ui.output_lines(st.outputs, M.config)) do
+    if l.image then
+      local plot = get_plot(buf, l.image, l.mime, ui.plot_width(buf, M.config))
+      for _, row in ipairs(plot and plot.segments or { { { "[plot rendering…]" } } }) do
+        lines[#lines + 1] = table.concat(vim.tbl_map(function(seg)
+          return seg[1]
+        end, row))
+      end
+    else
+      lines[#lines + 1] = l[1]
+    end
+  end
   if #lines == 0 then
     return vim.notify("folio: cell has no output")
   end
@@ -481,6 +525,8 @@ function M.open(buf, path)
     nb = doc,
     path = path,
     cells = {},
+    plots = old and old.plots or {},
+    plots_pending = old and old.plots_pending or {},
     pending = old and old.pending or {},
     kernel = old and old.kernel,
     kernel_name = (meta.kernelspec or {}).name or "python3",
@@ -581,7 +627,15 @@ function M.init()
       M.write(ev.buf, ev.match)
     end,
   })
-  api.nvim_create_autocmd("ColorScheme", { group = group, callback = ui.highlights })
+  api.nvim_create_autocmd("ColorScheme", {
+    group = group,
+    callback = function()
+      ui.highlights()
+      for buf in pairs(M.buffers) do
+        M.render(buf)
+      end
+    end,
+  })
   api.nvim_create_autocmd("VimLeavePre", {
     group = group,
     callback = function()

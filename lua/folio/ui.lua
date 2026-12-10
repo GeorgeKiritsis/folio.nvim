@@ -21,13 +21,33 @@ local LINKS = {
   FolioKernelIdle = "DiagnosticOk",
   FolioKernelBusy = "DiagnosticWarn",
   FolioKernelDead = "DiagnosticError",
+  FolioPlot = "Normal",
 }
+
+local color_groups = {}
 
 function M.highlights()
   for group, link in pairs(LINKS) do
     api.nvim_set_hl(0, group, { link = link, default = true })
   end
+  color_groups = {}
 end
+
+--- Highlight group for a plot color ("#rrggbb"), created on first use.
+local function color_hl(hex)
+  if not hex or hex == vim.NIL then
+    return "FolioPlot"
+  end
+  local name = color_groups[hex]
+  if not name then
+    name = "FolioPlot_" .. hex:sub(2)
+    api.nvim_set_hl(0, name, { fg = hex })
+    color_groups[hex] = name
+  end
+  return name
+end
+
+local RASTER = { "image/png", "image/jpeg" }
 
 local KERNEL_HL = {
   idle = "FolioKernelIdle",
@@ -52,7 +72,14 @@ local function text_lines(s)
   return out
 end
 
-local function data_lines(data)
+local function data_lines(data, opts)
+  if opts.images == "braille" then
+    for _, mime in ipairs(RASTER) do
+      if data[mime] then
+        return { { image = data, mime = mime } }
+      end
+    end
+  end
   if data["text/plain"] and not (data["image/png"] or data["image/jpeg"] or data["image/svg+xml"]) then
     return text_lines(nb.join(data["text/plain"]))
   end
@@ -65,8 +92,8 @@ local function data_lines(data)
   return { "[" .. tostring(mime) .. "]" }
 end
 
---- Flatten a cell's outputs into { {text, hl}, ... }.
-function M.output_lines(outputs)
+--- Flatten a cell's outputs into { {text, hl} | {image = data, mime = mime}, ... }.
+function M.output_lines(outputs, opts)
   local lines = {}
   local function add(texts, hl)
     for _, t in ipairs(texts) do
@@ -78,7 +105,9 @@ function M.output_lines(outputs)
     if t == "stream" then
       add(text_lines(nb.join(o.text)), o.name == "stderr" and "FolioStderr" or "FolioOutput")
     elseif t == "execute_result" or t == "display_data" then
-      add(data_lines(o.data or {}), "FolioOutput")
+      for _, l in ipairs(data_lines(o.data or {}, opts)) do
+        lines[#lines + 1] = type(l) == "table" and l or { l, "FolioOutput" }
+      end
     elseif t == "error" then
       local tb = o.traceback and #o.traceback > 0 and table.concat(o.traceback, "\n")
         or (tostring(o.ename) .. ": " .. tostring(o.evalue))
@@ -152,9 +181,34 @@ local function style_markdown(buf, cell)
   end
 end
 
+--- Plot width in characters for a buffer.
+function M.plot_width(buf, opts)
+  return math.max(10, math.min(opts.plot.width, text_width(buf) - 2))
+end
+
+--- Virtual lines for one plot. `plot` is { segments } | { error } | nil (still rendering).
+function M.plot_lines(plot)
+  local border = { "│ ", "FolioOutputBorder" }
+  if not plot then
+    return { { border, { "⠿ rendering plot…", "FolioMuted" } } }
+  elseif plot.error then
+    return { { border, { "[plot: " .. plot.error .. "]", "FolioMuted" } } }
+  end
+  local virt = {}
+  for _, row in ipairs(plot.segments) do
+    local line = { border }
+    for _, seg in ipairs(row) do
+      line[#line + 1] = { seg[1], color_hl(seg[2]) }
+    end
+    virt[#virt + 1] = line
+  end
+  return virt
+end
+
 --- Redraw every decoration in the buffer.
---- cells: result of folio.cells(), bst: buffer state, opts: config
-function M.render(buf, bst, cells, opts)
+--- cells: result of folio.cells(), bst: buffer state, opts: config,
+--- get_plot(data, mime, width): cached plot or nil (requests it in the background)
+function M.render(buf, bst, cells, opts, get_plot)
   if not api.nvim_buf_is_valid(buf) then
     return
   end
@@ -178,18 +232,25 @@ function M.render(buf, bst, cells, opts)
     if cell.type ~= "code" then
       style_markdown(buf, cell)
     elseif st.outputs and #st.outputs > 0 then
-      local out = M.output_lines(st.outputs)
-      local max = opts.max_output_lines
+      local out = M.output_lines(st.outputs, opts)
+      local max, shown, hidden = opts.max_output_lines, 0, 0
       local virt = {}
-      for j, l in ipairs(out) do
-        if j > max then
-          virt[#virt + 1] = {
-            { "│ ", "FolioOutputBorder" },
-            { ("… %d more lines (:NbOutput)"):format(#out - max), "FolioMuted" },
-          }
-          break
+      for _, l in ipairs(out) do
+        if l.image then
+          -- plots don't count towards max_output_lines
+          vim.list_extend(virt, M.plot_lines(get_plot(l.image, l.mime, M.plot_width(buf, opts))))
+        elseif shown < max then
+          shown = shown + 1
+          virt[#virt + 1] = { { "│ ", "FolioOutputBorder" }, { l[1], l[2] } }
+        else
+          hidden = hidden + 1
         end
-        virt[#virt + 1] = { { "│ ", "FolioOutputBorder" }, { l[1], l[2] } }
+      end
+      if hidden > 0 then
+        virt[#virt + 1] = {
+          { "│ ", "FolioOutputBorder" },
+          { ("… %d more lines (:NbOutput)"):format(hidden), "FolioMuted" },
+        }
       end
       if #virt > 0 then
         local row = math.max(cell.last, cell.header or cell.first)

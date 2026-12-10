@@ -13,6 +13,22 @@ local function check(name, cond, extra)
   end
 end
 
+-- Rows of virtual text that contain braille (U+2800..U+28FF is "\226\160\128".."\226\163\191").
+local function braille_rows(buf)
+  local n = 0
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, require("folio.ui").ns, 0, -1, { details = true })) do
+    for _, vl in ipairs(m[4].virt_lines or {}) do
+      for _, chunk in ipairs(vl) do
+        if chunk[1]:find("\226[\160-\163]") then
+          n = n + 1
+          break
+        end
+      end
+    end
+  end
+  return n
+end
+
 local function wait_idle(buf, ms)
   return vim.wait(ms or 30000, function()
     local bst = folio.buffers[buf]
@@ -30,7 +46,8 @@ local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 check("buffer starts with markdown header", lines[1] == "# %% [markdown]", lines[1])
 check("markdown is commented", lines[2] == "# # folio demo", lines[2])
 check("filetype python", vim.bo.filetype == "python")
-check("5 cells parsed", #folio.cells(buf) == 5)
+check("8 cells parsed", #folio.cells(buf) == 8)
+local ERR = 8 -- the ZeroDivisionError cell is last in the demo
 
 -- 2. round trip without edits is byte-identical to Jupyter's own format ----
 vim.cmd("silent write")
@@ -65,24 +82,32 @@ for _, m in ipairs(marks) do
 end
 check("output virt_lines rendered", virt >= 1, virt)
 
--- 6. run all: error in cell 5 aborts nothing after it, earlier cells run ----
+-- 6. run all: the error cell aborts the cells after it, earlier cells run ----
 vim.api.nvim_buf_set_lines(buf, -1, -1, false, { "# %%", "print('never')" })
 folio.actions.run_all()
 wait_idle(buf)
 cells = folio.cells(buf)
-local err = folio.buffers[buf].cells[cells[5].key]
-local after = folio.buffers[buf].cells[cells[6].key]
+local err = folio.buffers[buf].cells[cells[ERR].key]
+local after = folio.buffers[buf].cells[cells[ERR + 1].key]
 check("error captured", err.outputs[1] and err.outputs[1].ename == "ZeroDivisionError", err.outputs)
 check("cell after error aborted", #after.outputs == 0 and not after.running and after.execution_count == nil, after)
 
+-- 6b. matplotlib plots render as braille ------------------------------------
+local plot_st = folio.buffers[buf].cells[cells[6].key]
+local has_png = plot_st.outputs[1] and plot_st.outputs[1].data and plot_st.outputs[1].data["image/png"]
+check("plot cell produced image/png", has_png ~= nil, plot_st.outputs)
+check("both plots drawn in braille", vim.wait(15000, function()
+  return braille_rows(buf) > 20
+end, 50), braille_rows(buf))
+
 -- 7. interrupt ----------------------------------------------------------------
-vim.api.nvim_buf_set_lines(buf, cells[6].first, cells[6].first + 1, false, { "import time; time.sleep(30)" })
-vim.api.nvim_win_set_cursor(0, { cells[6].first + 1, 0 })
+vim.api.nvim_buf_set_lines(buf, cells[ERR + 1].first, cells[ERR + 1].first + 1, false, { "import time; time.sleep(30)" })
+vim.api.nvim_win_set_cursor(0, { cells[ERR + 1].first + 1, 0 })
 folio.actions.run()
 vim.wait(1500)
 folio.actions.interrupt()
 check("interrupt finishes quickly", wait_idle(buf, 5000))
-after = folio.buffers[buf].cells[cells[6].key]
+after = folio.buffers[buf].cells[cells[ERR + 1].key]
 check("KeyboardInterrupt shown", after.outputs[1] and after.outputs[1].ename == "KeyboardInterrupt", after.outputs)
 
 -- 8. toggle type + text objects ----------------------------------------------
@@ -114,6 +139,15 @@ check("saved ids kept", saved.cells[2].id == "a2")
 vim.cmd("edit!")
 cells = folio.cells(buf)
 check("reload keeps outputs", #folio.buffers[buf].cells[cells[2].key].outputs == 1)
+
+-- 10. saved plots show up in a fresh buffer without starting a kernel -------
+vim.cmd("bwipeout!")
+vim.cmd("edit " .. tmp)
+buf = vim.api.nvim_get_current_buf()
+check("saved plots render without running anything", vim.wait(15000, function()
+  return braille_rows(buf) > 20
+end, 50), braille_rows(buf))
+check("no kernel was started for that", not folio.buffers[buf].kernel.started)
 
 folio.buffers[buf].kernel:shutdown(3000)
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILED"))

@@ -19,6 +19,9 @@ function M.new(opts)
     on_event = opts.on_event,
     state = "stopped",
     next_req = 0,
+    next_plot = 0,
+    plot_callbacks = {},
+    started = false, -- kernel started (the process can run without one)
     job = nil,
   }, Kernel)
 end
@@ -27,7 +30,8 @@ function Kernel:alive()
   return self.job ~= nil
 end
 
-function Kernel:start()
+--- Run the sidecar process; the kernel itself starts on the first start().
+function Kernel:spawn()
   if self.job then
     return
   end
@@ -44,7 +48,15 @@ function Kernel:start()
             if ev.type == "status" then
               self.state = ev.state
             end
-            self.on_event(ev)
+            if ev.type == "braille" then
+              local cb = self.plot_callbacks[ev.req]
+              self.plot_callbacks[ev.req] = nil
+              if cb then
+                cb(ev)
+              end
+            else
+              self.on_event(ev)
+            end
           end
         end
       end
@@ -58,7 +70,13 @@ function Kernel:start()
     end,
     on_exit = function(_, code)
       self.job = nil
+      self.started = false
       self.state = "stopped"
+      local callbacks = self.plot_callbacks
+      self.plot_callbacks = {}
+      for _, cb in pairs(callbacks) do
+        cb({ error = "bridge exited" })
+      end
       local msg = vim.trim(table.concat(stderr, "\n"))
       self.on_event({ type = "exit", code = code, stderr = msg })
     end,
@@ -68,8 +86,15 @@ function Kernel:start()
     return
   end
   self.job = job
-  self.state = "starting"
-  self:send({ op = "start", kernel = self.name, cwd = self.cwd })
+end
+
+function Kernel:start()
+  self:spawn()
+  if self.job and not self.started then
+    self.started = true
+    self.state = "starting"
+    self:send({ op = "start", kernel = self.name, cwd = self.cwd })
+  end
 end
 
 function Kernel:send(msg)
@@ -90,8 +115,20 @@ function Kernel:interrupt()
   self:send({ op = "interrupt" })
 end
 
+--- Render a base64 image as braille; cb receives { segments } or { error }.
+function Kernel:braille(png, width, max_height, cb)
+  self:spawn()
+  if not self.job then
+    return cb({ error = "bridge not running" })
+  end
+  self.next_plot = self.next_plot + 1
+  local id = "b" .. self.next_plot
+  self.plot_callbacks[id] = cb
+  self:send({ op = "braille", req = id, png = png, width = width, max_height = max_height })
+end
+
 function Kernel:restart()
-  if self.job then
+  if self.started then
     self:send({ op = "restart" })
   else
     self:start()

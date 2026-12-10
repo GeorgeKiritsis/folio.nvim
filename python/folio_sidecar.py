@@ -4,13 +4,17 @@ Requests (stdin), one JSON object per line:
     {"op": "start", "kernel": "python3", "cwd": "/path"}
     {"op": "execute", "req": 1, "code": "print(1)"}
     {"op": "interrupt"} | {"op": "restart"} | {"op": "shutdown"}
+    {"op": "braille", "req": "b1", "png": "<base64>", "width": 80, "max_height": 24}
 
 Events (stdout), one JSON object per line:
     {"type": "status", "state": "starting|idle|busy|restarting|dead"}
     {"type": "output", "req": 1, "output": {...nbformat output...}}
     {"type": "clear", "req": 1}
     {"type": "done", "req": 1, "status": "ok|error|aborted", "execution_count": 3}
+    {"type": "braille", "req": "b1", "segments": [[[text, color], ...], ...]} | {..., "error": "..."}
     {"type": "fatal", "message": "..."}
+
+The process can run without a kernel: "braille" works before (or without) "start".
 """
 
 import json
@@ -18,6 +22,7 @@ import queue
 import signal
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 _out_lock = threading.Lock()
 
@@ -173,8 +178,19 @@ class Bridge:
         send({"type": "output", "req": rid, "output": output})
 
 
+def braille(req):
+    try:
+        import folio_braille
+
+        out = folio_braille.from_png(req["png"], req.get("width", 80), req.get("max_height", 24))
+    except Exception as e:  # noqa: BLE001 - a broken image shouldn't kill the bridge
+        out = {"error": f"{type(e).__name__}: {e}"}
+    send({"type": "braille", "req": req["req"], **out})
+
+
 def main():
     bridge = Bridge()
+    plots = ThreadPoolExecutor(max_workers=2)
 
     def on_term(*_):
         bridge.shutdown()
@@ -197,8 +213,11 @@ def main():
             bridge.interrupt()
         elif op == "restart":
             bridge.restart()
+        elif op == "braille":
+            plots.submit(braille, req)
         elif op == "shutdown":
             break
+    plots.shutdown(wait=False, cancel_futures=True)
     bridge.shutdown()
 
 
