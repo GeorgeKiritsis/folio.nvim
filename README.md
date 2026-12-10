@@ -23,6 +23,7 @@
 <p align="center">
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
+  <a href="#examples">Examples</a> ·
   <a href="#install-lazynvim">Install</a> ·
   <a href="#keys">Keys</a> ·
   <a href="#toolbar">Toolbar</a> ·
@@ -34,9 +35,9 @@
   <a href="#roadmap">Roadmap</a>
 </p>
 
-![the Lorenz attractor drawn in braille, colored along time, under its notebook cell](docs/screenshots/hero.png)
+![four matplotlib subplots (waves, bars, scatter, histogram) drawn in braille under their notebook cell](docs/screenshots/hero-subplots.png)
 
-<p align="center"><sub>The Lorenz attractor from <a href="examples/lorenz.ipynb"><code>examples/lorenz.ipynb</code></a>, drawn with braille characters right under its cell.</sub></p>
+<p align="center"><sub>Four subplots from <a href="examples/subplots.ipynb"><code>examples/subplots.ipynb</code></a>, drawn with braille characters right under their cell.</sub></p>
 
 ## Features
 
@@ -77,6 +78,19 @@ Two cell styles, `style = "box"` (default) and `style = "bar"`:
   <tr>
     <td align="center"><code>box</code></td>
     <td align="center"><code>bar</code></td>
+  </tr>
+</table>
+
+## Examples
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/example-lorenz.png" alt="the Lorenz attractor in braille, colored along time"></td>
+    <td width="50%"><img src="docs/screenshots/example-histogram.png" alt="a two-population histogram with bars colored left to right"></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="examples/lorenz.ipynb"><code>examples/lorenz.ipynb</code></a>: the Lorenz attractor, colored along time</td>
+    <td align="center"><a href="examples/histogram.ipynb"><code>examples/histogram.ipynb</code></a>: two populations in one histogram</td>
   </tr>
 </table>
 

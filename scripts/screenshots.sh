@@ -86,11 +86,16 @@ run_all() { # run_all LAST_HEADER LAST_OUTPUT: run everything, wait for the last
   sleep 1
 }
 
-# hero: one cell and its plot, nothing below
-session box 60 lorenz "plot = { width = 96, max_height = 30 }"
-keys ':NbRunAll' Enter
-wait_for "Lorenz attractor⠀"
-keys 'gg' && shot hero
+# hero and examples: one cell and its plot, nothing below
+single() { # single NOTEBOOK TITLE SHOT
+  session box 60 "$1" "plot = { width = 96, max_height = 30 }"
+  keys ':NbRunAll' Enter
+  wait_for "$2⠀"
+  keys 'gg' && shot "$3"
+}
+single subplots "damped waves" hero-subplots
+single lorenz "Lorenz attractor" example-lorenz
+single histogram "two populations" example-histogram
 
 session box "$H"
 run_all "In \[6\]" "ZeroDivisionError: division by zero"
