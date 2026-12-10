@@ -46,6 +46,8 @@ local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 check("buffer starts with markdown header", lines[1] == "# %% [markdown]", lines[1])
 check("markdown is commented", lines[2] == "# # folio demo", lines[2])
 check("filetype python", vim.bo.filetype == "python")
+vim.cmd("filetype on | filetype detect")
+check("filetype survives :filetype detect", vim.bo.filetype == "python", vim.bo.filetype)
 check("8 cells parsed", #folio.cells(buf) == 8)
 local ERR = 8 -- the ZeroDivisionError cell is last in the demo
 

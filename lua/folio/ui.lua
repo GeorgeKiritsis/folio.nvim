@@ -7,12 +7,12 @@ local M = {}
 M.ns = api.nvim_create_namespace("folio_ui")
 
 local LINKS = {
-  FolioBorder = "FloatBorder",
+  FolioBorder = "FloatBorder", -- fg only, see M.highlights()
   FolioCount = "Number",
   FolioRunning = "DiagnosticWarn",
   FolioLabel = "Special",
   FolioOutput = "Normal",
-  FolioOutputBorder = "FloatBorder",
+  FolioOutputBorder = "FloatBorder", -- fg only
   FolioStderr = "DiagnosticWarn",
   FolioError = "DiagnosticError",
   FolioMuted = "Comment",
@@ -26,9 +26,17 @@ local LINKS = {
 
 local color_groups = {}
 
+-- Borders take only FloatBorder's color: its background would paint blocks behind cells.
+local FG_ONLY = { FolioBorder = true, FolioOutputBorder = true }
+
 function M.highlights()
   for group, link in pairs(LINKS) do
-    api.nvim_set_hl(0, group, { link = link, default = true })
+    local fg = FG_ONLY[group] and api.nvim_get_hl(0, { name = link, link = false }).fg
+    if fg then
+      api.nvim_set_hl(0, group, { fg = fg, default = true })
+    else
+      api.nvim_set_hl(0, group, { link = FG_ONLY[group] and "Comment" or link, default = true })
+    end
   end
   color_groups = {}
 end

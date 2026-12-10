@@ -578,7 +578,8 @@ function M.open(buf, path)
   vim.bo[buf].buftype = "acwrite"
   vim.bo[buf].swapfile = false
   vim.bo[buf].modified = false
-  vim.bo[buf].filetype = (meta.language_info or {}).name or (meta.kernelspec or {}).language or "python"
+  bst.filetype = (meta.language_info or {}).name or (meta.kernelspec or {}).language or "python"
+  vim.bo[buf].filetype = bst.filetype
   if not old then
     attach(buf)
   end
@@ -635,6 +636,15 @@ function M.init()
   end
   M._initialized = true
   ui.highlights()
+  -- Neovim detects .ipynb as json; a later :filetype detect / :syntax on would undo our filetype.
+  vim.filetype.add({
+    extension = {
+      ipynb = function(_, buf)
+        local bst = M.buffers[buf]
+        return bst and bst.filetype or "json"
+      end,
+    },
+  })
   local group = api.nvim_create_augroup("folio", { clear = true })
   api.nvim_create_autocmd("BufReadCmd", {
     group = group,
