@@ -1,21 +1,17 @@
 # folio.nvim
 
 Jupyter notebooks inside Neovim, with a notebook-like UI: cell bars with `In [n]`,
-inline outputs, kernel status. You edit with real Vim the whole time (motions,
-registers, macros, LSP, treesitter).
+inline outputs, kernel status, and plots drawn in braille right in the buffer.
+You edit with real Vim the whole time (motions, registers, macros, LSP, treesitter).
 
-```
-━━ markdown ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ python3 ● idle ━━
-# folio demo
-A **Jupyter** notebook inside Neovim.
+![a matplotlib plot rendered in braille under its cell](docs/screenshots/plot.png)
 
-━━ In [2] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-for i in range(3):
-    print('hello', i)
-│ hello 0
-│ hello 1
-│ hello 2
-```
+<table>
+  <tr>
+    <td><img src="docs/screenshots/overview.png" alt="cells with inline outputs"></td>
+    <td><img src="docs/screenshots/scatter.png" alt="scatter plot and a traceback"></td>
+  </tr>
+</table>
 
 ## How it works
 
@@ -27,11 +23,34 @@ for i in range(3):
 - Code runs through `python/folio_sidecar.py`, a small bridge that uses `jupyter_client`
   and talks JSON over stdio. There is one kernel per notebook buffer, started on the first run.
 
+## Plots
+
+Image outputs are drawn with braille characters (each one is a 2×4 grid of dots), so
+they work in any terminal, over ssh and inside tmux.
+
+- **matplotlib figures** are drawn as vectors: lines with Bresenham, real tick labels,
+  title and legend, in the line colors. folio adds a `text/x-folio-braille` output next
+  to the usual `image/png`. Jupyter ignores it, so the notebook stays compatible.
+- **Any other image** (seaborn, PIL, PNGs already saved in the notebook) is rasterized
+  to braille. This needs `pillow` and `numpy` next to `jupyter_client`.
+- Saved plots show up as soon as you open the notebook, without starting a kernel.
+
+```lua
+opts = {
+  images = "braille", -- or "placeholder" to show just [image/png]
+  plot = {
+    width = 80,       -- max width in characters, shrinks with the window
+    max_height = 24,  -- max height in lines
+    mode = "auto",    -- "auto": vectors for matplotlib, raster for the rest; "raster": always raster
+  },
+}
+```
+
 ## Requirements
 
 - Neovim ≥ 0.10
-- A Python that has `jupyter_client` and `ipykernel` installed:
-  `pip install jupyter_client ipykernel`
+- A Python that has `jupyter_client` and `ipykernel` installed (plus `pillow` and `numpy`
+  for raster plots): `pip install jupyter_client ipykernel pillow numpy`
 
 folio picks the first of these: `python` option → `$VIRTUAL_ENV/bin/python` →
 `g:python3_host_prog` → `python3`.
@@ -40,8 +59,8 @@ folio picks the first of these: `python` option → `$VIRTUAL_ENV/bin/python` �
 
 ```lua
 {
-  "giorgoskir/folio.nvim", -- or: dir = "~/Coding/Python/my_jupyter"
-  ft = "ipynb", lazy = false,
+  "GeorgeKiritsis/folio.nvim",
+  lazy = false, -- it has to handle *.ipynb before the file is read
   opts = {
     -- python = "~/.venvs/jupyter/bin/python",
     max_output_lines = 30,
@@ -73,16 +92,27 @@ Commands: `:NbRun`, `:NbRunNext`, `:NbRunAll`, `:NbRunAbove`, `:NbInterrupt`,
 
 Statusline: `require("folio").status()` returns something like `python3 ● idle`.
 
+Tip: outputs of the very last cell sit below the last line, and Neovim stops scrolling
+there. Use `<C-e>` to scroll them into view, or `:NbOutput`.
+
 ## Tests
 
 ```sh
-python3 -m venv .venv && .venv/bin/pip install jupyter_client ipykernel
+python3 -m venv .venv && .venv/bin/pip install jupyter_client ipykernel matplotlib
+.venv/bin/python tests/test_braille.py
 FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/run.lua
 ```
 
+`tests/fixtures/sine.c` is the C braille plotter the Python port came from. The test
+checks that the port draws byte-for-byte the same sine wave.
+
+Screenshots are generated with `scripts/screenshots.sh` (needs tmux and
+[freeze](https://github.com/charmbracelet/freeze)).
+
 ## Roadmap
 
-- [ ] Images (matplotlib) via image.nvim / snacks.image
+- [x] Braille plots (vector for matplotlib, raster for everything else)
+- [ ] Real images via image.nvim / snacks.image (kitty / iTerm2 / sixel)
 - [ ] Rendered markdown (render-markdown.nvim integration)
 - [ ] Completion and hover from the kernel
 - [ ] Kernel picker (`:NbKernel`)
