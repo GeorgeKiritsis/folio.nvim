@@ -398,6 +398,8 @@ function M.render(buf, bst, cells, opts, get_plot, active)
   local kernel = bst.kernel or { name = bst.kernel_name, state = "stopped" }
   local style = STYLES[opts.style] or STYLES.box
   local box = style.bottom ~= nil
+  -- the toolbar already shows the kernel state
+  local status_cell = not opts.toolbar and 1 or nil
 
   for i, cell in ipairs(cells) do
     local st = cell.key and bst.cells[cell.key] or {}
@@ -411,7 +413,7 @@ function M.render(buf, bst, cells, opts, get_plot, active)
         -- frameless: blank out the "# %%" line, but keep the kernel status on the first one
         virt_text = {}
         local used = 0
-        if i == 1 then
+        if i == status_cell then
           virt_text = {
             { " " .. kernel.name .. " ", "FolioMuted" },
             { "● " .. kernel.state, KERNEL_HL[kernel.state] or "FolioMuted" },
@@ -420,7 +422,7 @@ function M.render(buf, bst, cells, opts, get_plot, active)
         end
         table.insert(virt_text, 1, { string.rep(" ", math.max(0, width - used)), "Normal" })
       else
-        virt_text = header_chunks(cell, st, width, i == 1 and kernel or nil, style, hl)
+        virt_text = header_chunks(cell, st, width, i == status_cell and kernel or nil, style, hl)
       end
       api.nvim_buf_set_extmark(buf, M.ns, cell.header, 0, {
         virt_text = virt_text,
