@@ -8,6 +8,7 @@ local M = {}
 M.config = {
   python = nil, -- python with jupyter_client; defaults to $VIRTUAL_ENV, g:python3_host_prog, python3
   max_output_lines = 30,
+  style = "box", -- "box": rounded frames like Jupyter, "bar": a bar above each cell
   images = "braille", -- "braille" | "placeholder"
   plot = {
     width = 80, -- max plot width in characters (shrinks with the window)
@@ -104,6 +105,23 @@ local function cell_at(cells, row)
   return cells[#cells], #cells
 end
 
+--- Index of the cell under the cursor of a window showing `buf` (nil if none),
+--- remembering its row range so cursor moves inside it don't redraw.
+function M.active_cell(buf, cells)
+  local bst = M.buffers[buf]
+  local win = api.nvim_get_current_win()
+  if api.nvim_win_get_buf(win) ~= buf then
+    win = vim.fn.win_findbuf(buf)[1]
+  end
+  if not win then
+    bst.active_rows = nil
+    return nil
+  end
+  local cell, idx = cell_at(cells, api.nvim_win_get_cursor(win)[1] - 1)
+  bst.active_rows = cell and { cell.header or cell.first, math.max(cell.last, cell.header or cell.first) }
+  return idx
+end
+
 local function current(buf)
   local cells = M.cells(buf)
   local row = api.nvim_win_get_cursor(0)[1] - 1
@@ -171,9 +189,11 @@ function M.render(buf)
   vim.defer_fn(function()
     bst.render_queued = false
     if api.nvim_buf_is_valid(buf) and M.buffers[buf] == bst then
-      ui.render(buf, bst, M.cells(buf), M.config, function(data, mime, width)
+      local cells = M.cells(buf)
+      local active = M.active_cell(buf, cells)
+      ui.render(buf, bst, cells, M.config, function(data, mime, width)
         return get_plot(buf, data, mime, width)
-      end)
+      end, active)
     end
   end, 15)
 end
@@ -507,6 +527,18 @@ local function attach(buf)
     buffer = buf,
     callback = function()
       M.render(buf)
+    end,
+  })
+  -- highlight the frame of the cell under the cursor
+  api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
+    group = group,
+    buffer = buf,
+    callback = function()
+      local rows = M.buffers[buf] and M.buffers[buf].active_rows
+      local row = api.nvim_win_get_cursor(0)[1] - 1
+      if not rows or row < rows[1] or row > rows[2] then
+        M.render(buf)
+      end
     end,
   })
   api.nvim_create_autocmd("BufWinEnter", {
