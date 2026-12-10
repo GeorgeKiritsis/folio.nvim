@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerates docs/screenshots/*.png from examples/demo.ipynb.
+# Regenerates docs/screenshots/*.png from examples/demo.ipynb and examples/gallery.ipynb.
 # Needs tmux and freeze (brew install charmbracelet/tap/freeze).
 set -euo pipefail
 
@@ -23,14 +23,15 @@ trap cleanup EXIT
 
 mkdir -p "$OUT"
 
-session() { # session STYLE HEIGHT: (re)start nvim on a fresh copy of the demo
+session() { # session STYLE HEIGHT [NOTEBOOK]: (re)start nvim on a fresh copy of a notebook
+  local nb=${3:-demo}
   "${TMUX_CMD[@]}" kill-server 2>/dev/null || true
-  cp "$ROOT/examples/demo.ipynb" "$TMP/demo.ipynb"
+  cp "$ROOT/examples/$nb.ipynb" "$TMP/$nb.ipynb"
   "${TMUX_CMD[@]}" new-session -d -s shot -x "$W" -y "$2" \
     "nvim -u NONE -i NONE --cmd 'set rtp^=$ROOT' \
       --cmd 'set termguicolors noswapfile laststatus=0 noruler noshowcmd shortmess+=F' \
       --cmd \"lua require('folio').setup({ python = '$PY', style = '$1' })\" \
-      -c 'syntax on' $TMP/demo.ipynb"
+      -c 'syntax on' $TMP/$nb.ipynb"
   wait_for "markdown"
 }
 
@@ -66,20 +67,22 @@ for line in sys.stdin.read().split("\n"):
   freeze -o "$OUT/$1.png" --window --padding 20 --margin 0 --border.radius 8 \
     --background "$BG" --shadow.blur 0 \
     --font.file "$FONT" --font.family "$FONT_FAMILY" --font.size 14 --font.ligatures=false --line-height 1.2 < "$TMP/$1.ansi"
+  # 256 colors are plenty for a terminal and cut the file size by ~4x
+  "$PY" -c "from PIL import Image; im = Image.open('$OUT/$1.png'); im.convert('RGB').quantize(256, dither=Image.Dither.NONE).save('$OUT/$1.png', optimize=True)"
   echo "wrote docs/screenshots/$1.png"
 }
 
-run_all() {
+run_all() { # run_all LAST_HEADER LAST_OUTPUT: run everything, wait for the last cell's output
   keys ':NbRunAll' Enter 'G'
-  wait_for "In \[6\]"
+  wait_for "$1"
   # outputs below the last line need <C-e> to scroll into view
-  for _ in $(seq 1 12); do keys C-e; done
-  wait_for "ZeroDivisionError: division by zero"
+  for _ in $(seq 1 15); do keys C-e; done
+  wait_for "$2"
   sleep 1
 }
 
 session box "$H"
-run_all
+run_all "In \[6\]" "ZeroDivisionError: division by zero"
 keys 'gg' && shot overview
 keys '/import numpy' Enter 'k' 'zt' && shot plot
 keys '/rng = np' Enter 'k' 'zt' && shot scatter
@@ -87,6 +90,29 @@ keys '/rng = np' Enter 'k' 'zt' && shot scatter
 # the two cell styles side by side, cursor in the second code cell
 for style in box bar; do
   session "$style" 24
-  run_all
+  run_all "In \[6\]" "ZeroDivisionError: division by zero"
   keys 'gg' '/import math' Enter 'k' 'zt' "/print('hello" Enter && shot "style-$style"
 done
+
+# gallery: one shot per kind of output
+session box "$H" gallery
+run_all "In \[17\]" "quantile"
+while IFS='|' read -r name marker; do
+  keys 'gg' "/$marker" Enter 'k' 'zt' && shot "gallery-$name"
+done <<'SHOTS'
+line|# line plot
+scatter|# scatter
+bar|# bar chart
+hist|# histogram
+errorbar|# errorbar
+subplots|# subplots
+log|# log scale
+imshow|# imshow
+pie|# pie
+fill-between|# fill_between
+contour|# contour
+table|# small table
+table-tall|# tall table
+table-wide|# wide table
+table-big|# big in both
+SHOTS
