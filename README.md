@@ -1,15 +1,64 @@
-# folio.nvim
+<h1 align="center">folio.nvim</h1>
 
-Jupyter notebooks inside Neovim, with a notebook-like UI: rounded cell frames with
-`In [n]`, inline outputs, kernel status, and plots drawn in braille right in the buffer.
-You edit with real Vim the whole time (motions, registers, macros, LSP, treesitter).
+<p align="center">
+  Jupyter notebooks inside Neovim, with a notebook-like UI.
+</p>
+
+<p align="center">
+  <img alt="Neovim 0.10+" src="https://img.shields.io/badge/Neovim-0.10%2B-57A143?logo=neovim&logoColor=white">
+  <img alt="Lua" src="https://img.shields.io/badge/Lua-2C2D72?logo=lua&logoColor=white">
+  <img alt="Jupyter" src="https://img.shields.io/badge/Jupyter-kernels-F37626?logo=jupyter&logoColor=white">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
+
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#install-lazynvim">Install</a> ·
+  <a href="#keys">Keys</a> ·
+  <a href="#plots">Plots</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#roadmap">Roadmap</a>
+</p>
 
 ![a matplotlib plot rendered in braille under its cell](docs/screenshots/plot.png)
 
+## Features
+
+- **Open `.ipynb` directly.** `nvim foo.ipynb` shows the cells, and `:w` writes a normal
+  notebook that Jupyter opens without complaints.
+- **Real Vim the whole time.** Motions, registers, macros, LSP and treesitter work, and
+  cells are text objects (`dac`, `yic`, `]c`).
+- **Looks like a notebook.** Rounded cell frames with `In [n]`, outputs under each cell,
+  the cell you're in highlighted, and the kernel status in the corner.
+- **Runs on real Jupyter kernels.** Streaming output, tracebacks, interrupt and restart.
+- **Plots in any terminal.** matplotlib figures are drawn in braille right under their
+  cell, also over ssh and inside tmux.
+
+## Screenshots
+
 <table>
   <tr>
-    <td><img src="docs/screenshots/overview.png" alt="cells with inline outputs"></td>
-    <td><img src="docs/screenshots/scatter.png" alt="scatter plot and a traceback"></td>
+    <td width="50%"><img src="docs/screenshots/overview.png" alt="markdown and code cells with inline outputs"></td>
+    <td width="50%"><img src="docs/screenshots/scatter.png" alt="a scatter plot and a traceback"></td>
+  </tr>
+  <tr>
+    <td align="center">Cells, outputs and the active cell</td>
+    <td align="center">Scatter plot (vector braille) and a traceback</td>
+  </tr>
+</table>
+
+Two cell styles, `style = "box"` (default) and `style = "bar"`:
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/style-box.png" alt="box style: rounded frames"></td>
+    <td width="50%"><img src="docs/screenshots/style-bar.png" alt="bar style: a bar above each cell"></td>
+  </tr>
+  <tr>
+    <td align="center"><code>box</code></td>
+    <td align="center"><code>bar</code></td>
   </tr>
 </table>
 
@@ -39,18 +88,6 @@ they work in any terminal, over ssh and inside tmux.
   to braille. This needs `pillow` and `numpy` next to `jupyter_client`.
 - Saved plots show up as soon as you open the notebook, without starting a kernel.
 
-```lua
-opts = {
-  style = "box",      -- rounded frames like Jupyter; "bar" for a bar above each cell
-  images = "braille", -- or "placeholder" to show just [image/png]
-  plot = {
-    width = 80,       -- max width in characters, shrinks with the window
-    max_height = 24,  -- max height in lines
-    mode = "auto",    -- "auto": vectors for matplotlib, raster for the rest; "raster": always raster
-  },
-}
-```
-
 ## Requirements
 
 - Neovim ≥ 0.10
@@ -73,7 +110,33 @@ folio picks the first of these: `python` option → `$VIRTUAL_ENV/bin/python` �
 }
 ```
 
-## Keys (buffer-local, configurable via `opts.keymaps`)
+## Configuration
+
+All options with their defaults:
+
+```lua
+require("folio").setup({
+  python = nil,           -- python with jupyter_client; default: $VIRTUAL_ENV, g:python3_host_prog, python3
+  style = "box",          -- "box": rounded frames like Jupyter, "bar": a bar above each cell
+  max_output_lines = 30,  -- longer text output is cut (see :NbOutput)
+  images = "braille",     -- "braille" | "placeholder" (just [image/png])
+  plot = {
+    width = 80,           -- max width in characters, shrinks with the window
+    max_height = 24,      -- max height in lines
+    mode = "auto",        -- "auto": vectors for matplotlib, raster for the rest; "raster": always raster
+  },
+  keymaps = { ... },      -- see Keys; set one to false to disable it
+})
+```
+
+Highlight groups (all `default`, so your colorscheme can override them): `FolioBorder`,
+`FolioBorderActive`, `FolioCount`, `FolioRunning`, `FolioLabel`, `FolioOutput`, `FolioOutputBorder`,
+`FolioStderr`, `FolioError`, `FolioMuted`, `FolioMarkdown`, `FolioMarkdownHeading`,
+`FolioKernelIdle`, `FolioKernelBusy`, `FolioKernelDead`, `FolioPlot`.
+
+## Keys
+
+Buffer-local, configurable via `opts.keymaps`.
 
 | Key | Action |
 |---|---|

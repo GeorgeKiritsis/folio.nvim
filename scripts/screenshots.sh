@@ -21,14 +21,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cp "$ROOT/examples/demo.ipynb" "$TMP/demo.ipynb"
 mkdir -p "$OUT"
 
-"${TMUX_CMD[@]}" new-session -d -s shot -x "$W" -y "$H" \
-  "nvim -u NONE -i NONE --cmd 'set rtp^=$ROOT' \
-    --cmd 'set termguicolors noswapfile laststatus=0 noruler noshowcmd shortmess+=F' \
-    --cmd \"lua require('folio').setup({ python = '$PY' })\" \
-    -c 'syntax on' $TMP/demo.ipynb"
+session() { # session STYLE HEIGHT: (re)start nvim on a fresh copy of the demo
+  "${TMUX_CMD[@]}" kill-server 2>/dev/null || true
+  cp "$ROOT/examples/demo.ipynb" "$TMP/demo.ipynb"
+  "${TMUX_CMD[@]}" new-session -d -s shot -x "$W" -y "$2" \
+    "nvim -u NONE -i NONE --cmd 'set rtp^=$ROOT' \
+      --cmd 'set termguicolors noswapfile laststatus=0 noruler noshowcmd shortmess+=F' \
+      --cmd \"lua require('folio').setup({ python = '$PY', style = '$1' })\" \
+      -c 'syntax on' $TMP/demo.ipynb"
+  wait_for "markdown"
+}
 
 keys() { "${TMUX_CMD[@]}" send-keys -t shot "$@"; }
 
@@ -65,14 +69,24 @@ for line in sys.stdin.read().split("\n"):
   echo "wrote docs/screenshots/$1.png"
 }
 
-wait_for "markdown"
-keys ':NbRunAll' Enter 'G'
-wait_for "In \[6\]"
-# outputs below the last line need <C-e> to scroll into view
-for _ in $(seq 1 12); do keys C-e; done
-wait_for "ZeroDivisionError: division by zero"
-sleep 1
+run_all() {
+  keys ':NbRunAll' Enter 'G'
+  wait_for "In \[6\]"
+  # outputs below the last line need <C-e> to scroll into view
+  for _ in $(seq 1 12); do keys C-e; done
+  wait_for "ZeroDivisionError: division by zero"
+  sleep 1
+}
 
+session box "$H"
+run_all
 keys 'gg' && shot overview
 keys '/import numpy' Enter 'k' 'zt' && shot plot
 keys '/rng = np' Enter 'k' 'zt' && shot scatter
+
+# the two cell styles side by side, cursor in the second code cell
+for style in box bar; do
+  session "$style" 24
+  run_all
+  keys 'gg' '/import math' Enter 'k' 'zt' "/print('hello" Enter && shot "style-$style"
+done
