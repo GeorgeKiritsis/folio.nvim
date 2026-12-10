@@ -84,6 +84,43 @@ def test_raster_plot():
     assert any(c.startswith("#") for c in colors), "the blue line should keep its color"
 
 
+def test_vector_figure():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    xs = [i / 50 * 2 * math.pi for i in range(51)]
+    ax.plot(xs, [math.sin(x) for x in xs], label="sin")
+    ax.set_title("waves")
+    ax.legend()
+    out = folio_braille.render_figure(fig, 60, 20)
+    plt.close(fig)
+
+    rows = ["".join(t for t, _ in row) for row in out["segments"]]
+    text = "\n".join(rows)
+    assert all(len(r) == out["width"] for r in rows)
+    assert "waves" in rows[0], rows[0]
+    assert "sin" in text and "1.00" in text and "6" in rows[-1], text
+    colors = {c for row in out["segments"] for _, c in row if c}
+    assert colors, "the line should keep its matplotlib color"
+
+
+def test_vector_survives_odd_data():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    ax.plot([0, 1, float("nan"), 3], [0, 1e300, 2, float("inf")])
+    ax.set_ylim(-1, 3)
+    ax.set_yscale("symlog")
+    folio_braille.render_figure(fig, 40, 10)  # must not raise or hang
+    plt.close(fig)
+
+
 def test_height_is_capped():
     from PIL import Image
 

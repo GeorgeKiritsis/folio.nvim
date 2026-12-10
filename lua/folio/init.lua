@@ -12,6 +12,9 @@ M.config = {
   plot = {
     width = 80, -- max plot width in characters (shrinks with the window)
     max_height = 24, -- max plot height in lines
+    -- "auto": matplotlib figures drawn as vectors (sharp lines, real tick labels),
+    -- everything else rasterized; "raster": rasterize everything
+    mode = "auto",
   },
   keymaps = {
     run_and_next = { "<S-CR>", "<leader>nn" },
@@ -119,9 +122,25 @@ local kernel -- defined below
 
 -- Hash of each image, keyed by its output `data` table (weak: never saved, never recomputed).
 local image_hash = setmetatable({}, { __mode = "k" })
+local vectors = setmetatable({}, { __mode = "k" })
 
 --- Cached braille plot for an image, or nil while it's rendered in the background.
 local function get_plot(buf, data, mime, width)
+  if mime == ui.VECTOR then
+    if vectors[data] == nil then
+      local ok, plot = pcall(vim.json.decode, nb.join(data[mime]))
+      vectors[data] = ok and type(plot) == "table" and plot.segments and plot or false
+    end
+    local plot = vectors[data]
+    local raster = data["image/png"] and "image/png" or data["image/jpeg"] and "image/jpeg"
+    -- drawn at a fixed width in the kernel: rasterize instead if the window got narrower
+    if plot and (plot.width <= width or not raster) then
+      return plot
+    elseif not raster then
+      return { error = "unreadable plot" }
+    end
+    mime = raster
+  end
   local bst = M.buffers[buf]
   local png = nb.join(data[mime])
   image_hash[data] = image_hash[data] or vim.fn.sha256(png)
@@ -213,6 +232,10 @@ function kernel(buf)
       python = python(),
       name = bst.kernel_name,
       cwd = vim.fn.fnamemodify(bst.path, ":p:h"),
+      plot = M.config.images == "braille" and M.config.plot.mode ~= "raster" and {
+        width = M.config.plot.width,
+        max_height = M.config.plot.max_height,
+      } or nil,
       on_event = function(ev)
         on_event(buf, ev)
       end,

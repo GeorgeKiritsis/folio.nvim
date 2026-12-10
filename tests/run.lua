@@ -96,6 +96,7 @@ check("cell after error aborted", #after.outputs == 0 and not after.running and 
 local plot_st = folio.buffers[buf].cells[cells[6].key]
 local has_png = plot_st.outputs[1] and plot_st.outputs[1].data and plot_st.outputs[1].data["image/png"]
 check("plot cell produced image/png", has_png ~= nil, plot_st.outputs)
+check("plot cell has the vector braille too", plot_st.outputs[1].data["text/x-folio-braille"] ~= nil)
 check("both plots drawn in braille", vim.wait(15000, function()
   return braille_rows(buf) > 20
 end, 50), braille_rows(buf))
@@ -147,8 +148,11 @@ buf = vim.api.nvim_get_current_buf()
 check("saved plots render without running anything", vim.wait(15000, function()
   return braille_rows(buf) > 20
 end, 50), braille_rows(buf))
-check("no kernel was started for that", not folio.buffers[buf].kernel.started)
+local k = folio.buffers[buf].kernel
+check("no kernel was started for that", not (k and k.started))
 
-folio.buffers[buf].kernel:shutdown(3000)
+if k then
+  k:shutdown(3000)
+end
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILED"))
 vim.cmd(failures == 0 and "qa!" or "cq!")

@@ -48,6 +48,7 @@ local function color_hl(hex)
 end
 
 local RASTER = { "image/png", "image/jpeg" }
+M.VECTOR = "text/x-folio-braille" -- added by python/folio_kernel.py for matplotlib figures
 
 local KERNEL_HL = {
   idle = "FolioKernelIdle",
@@ -74,6 +75,9 @@ end
 
 local function data_lines(data, opts)
   if opts.images == "braille" then
+    if data[M.VECTOR] and opts.plot.mode ~= "raster" then
+      return { { image = data, mime = M.VECTOR } }
+    end
     for _, mime in ipairs(RASTER) do
       if data[mime] then
         return { { image = data, mime = mime } }

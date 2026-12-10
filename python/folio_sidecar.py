@@ -1,7 +1,7 @@
 """folio sidecar: bridges Neovim (JSON lines over stdio) and a Jupyter kernel.
 
 Requests (stdin), one JSON object per line:
-    {"op": "start", "kernel": "python3", "cwd": "/path"}
+    {"op": "start", "kernel": "python3", "cwd": "/path", "plot": {"width": 80, "max_height": 24}}
     {"op": "execute", "req": 1, "code": "print(1)"}
     {"op": "interrupt"} | {"op": "restart"} | {"op": "shutdown"}
     {"op": "braille", "req": "b1", "png": "<base64>", "width": 80, "max_height": 24}
@@ -18,6 +18,7 @@ The process can run without a kernel: "braille" works before (or without) "start
 """
 
 import json
+import os
 import queue
 import signal
 import sys
@@ -25,6 +26,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 _out_lock = threading.Lock()
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def send(obj):
@@ -51,11 +53,13 @@ class Bridge:
         self.jobs = queue.Queue()
         self.gen = 0  # bumped on restart so in-flight executions bail out
         self.state = None
+        self.plot = None  # braille options for matplotlib figures, None = off
         self.worker = threading.Thread(target=self._work, daemon=True)
 
     # -- kernel lifecycle ---------------------------------------------------
 
-    def start(self, kernel, cwd):
+    def start(self, kernel, cwd, plot=None):
+        self.plot = plot
         self._status("starting")
         try:
             self.km = KernelManager(kernel_name=kernel)
@@ -67,6 +71,7 @@ class Bridge:
             send({"type": "fatal", "message": f"could not start kernel '{kernel}': {e}"})
             return
         self.worker.start()
+        self._install()
         self._status("idle")
 
     def interrupt(self):
@@ -81,6 +86,7 @@ class Bridge:
         self._status("restarting")
         self.km.restart_kernel(now=True)
         self.kc.wait_for_ready(timeout=60)
+        self._install()
         self._status("idle")
 
     def shutdown(self):
@@ -91,6 +97,26 @@ class Bridge:
             except Exception:  # noqa: BLE001
                 pass
             self.km = None
+
+    def _install(self):
+        """Teach a Python kernel to render matplotlib figures as braille too."""
+        if not self.plot or self.km.kernel_spec.language.lower() != "python":
+            return
+        code = "\n".join([
+            "def _folio_install():",
+            "    import sys",
+            f"    sys.path.insert(0, {HERE!r})",
+            "    try:",
+            "        import folio_kernel",
+            f"        folio_kernel.install({int(self.plot.get('width', 80))}, {int(self.plot.get('max_height', 24))})",
+            "    except Exception:",
+            "        pass",
+            "    finally:",
+            f"        sys.path.remove({HERE!r})",
+            "_folio_install()",
+            "del _folio_install",
+        ])
+        self.jobs.put({"req": None, "code": code, "internal": True})
 
     # -- execution ----------------------------------------------------------
 
@@ -119,6 +145,10 @@ class Bridge:
 
     def _execute(self, req):
         kc, gen, rid = self.kc, self.gen, req["req"]
+        if req.get("internal"):
+            msg_id = kc.execute(req["code"], silent=True, store_history=False, allow_stdin=False)
+            self._wait_reply(kc, msg_id)
+            return "ok"
         msg_id = kc.execute(req["code"], allow_stdin=False, stop_on_error=True)
         count = None
         while True:
@@ -174,6 +204,14 @@ class Bridge:
         return status
 
     @staticmethod
+    def _wait_reply(kc, msg_id):
+        try:
+            while kc.get_shell_msg(timeout=30)["parent_header"].get("msg_id") != msg_id:
+                pass
+        except queue.Empty:
+            pass
+
+    @staticmethod
     def _output(rid, output):
         send({"type": "output", "req": rid, "output": output})
 
@@ -206,7 +244,7 @@ def main():
             continue
         op = req.get("op")
         if op == "start":
-            bridge.start(req.get("kernel") or "python3", req.get("cwd"))
+            bridge.start(req.get("kernel") or "python3", req.get("cwd"), req.get("plot"))
         elif op == "execute":
             bridge.jobs.put(req)
         elif op == "interrupt":

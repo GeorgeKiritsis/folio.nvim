@@ -33,15 +33,19 @@ class Canvas:
         if color is not None:
             self.colors[i] = color
 
-    def line(self, x0, y0, x1, y1, color=None):
-        """Bresenham, step for step the same as braille_map_line_at."""
+    def line(self, x0, y0, x1, y1, color=None, plot=None):
+        """Bresenham, step for step the same as braille_map_line_at.
+
+        `plot(x, y, color)` replaces set(), e.g. to clip to a plot area.
+        """
+        put = plot or self.set
         dx, dy = abs(x1 - x0), abs(y1 - y0)
         sx = 1 if x0 < x1 else -1
         sy = 1 if y0 < y1 else -1
         err = int((dx if dx > dy else -dy) / 2)  # C division truncates toward zero
         x, y = x0, y0
         while True:
-            self.set(x, y, color)
+            put(x, y, color)
             if x == x1 and y == y1:
                 break
             e2 = err
@@ -148,4 +152,166 @@ def from_png(b64, width, max_height, threshold=0.18, supersample=3):
     for cy, cx in zip(*np.nonzero(n)):
         canvas.colors[cx + cy * width] = _hex(sums[cy, cx] / n[cy, cx])
 
+    return {"segments": canvas.segments(), "width": width, "height": height}
+
+
+# -- vector rendering of matplotlib figures ----------------------------------
+
+def _mpl_hex(color):
+    from matplotlib.colors import to_rgb
+
+    try:
+        return _hex([v * 255 for v in to_rgb(color)])
+    except ValueError:
+        return None
+
+
+def _ax_rect(ax, width, height):
+    """Character rectangle (x0, y0, x1, y1), end exclusive, for an axes."""
+    spec = ax.get_subplotspec() if hasattr(ax, "get_subplotspec") else None
+    if spec is not None:
+        nrows, ncols = spec.get_gridspec().get_geometry()
+        r0, r1 = spec.rowspan.start, spec.rowspan.stop
+        c0, c1 = spec.colspan.start, spec.colspan.stop
+        return (c0 * width // ncols, r0 * height // nrows, c1 * width // ncols, r1 * height // nrows)
+    b = ax.get_position()
+    return (int(b.x0 * width), int((1 - b.y1) * height), int(b.x1 * width), int((1 - b.y0) * height))
+
+
+def _ticks(axis, lo, hi):
+    locs = [v for v in axis.get_major_locator()() if min(lo, hi) <= v <= max(lo, hi)]
+    labels = axis.get_major_formatter().format_ticks(locs) if locs else []
+    return list(zip(locs, labels))
+
+
+def _draw_axes(canvas, ax, rect):
+    import numpy as np
+    from matplotlib.collections import PathCollection
+    from matplotlib.patches import Rectangle
+
+    x0, y0, x1, y1 = rect
+    title = ax.get_title()
+    top = y0 + (1 if title else 0)
+    bottom = y1 - 2 - (1 if ax.get_xlabel() else 0)  # last plot row; x tick labels go below it
+    to_axes = ax.transScale + ax.transLimits  # data -> 0..1 (handles log scales)
+
+    yticks = _ticks(ax.yaxis, *ax.get_ylim())
+    label_w = max((len(t) for _, t in yticks), default=0)
+    left = x0 + label_w + 1
+    right = x1 - 1
+    if right - left < 4 or bottom - top < 2:
+        return
+
+    # Plot area in dots.
+    X0, X1 = left * 2, right * 2 + 1
+    Y0, Y1 = top * 4, bottom * 4 + 2  # the frame takes the lowest dot row of `bottom`
+    span_x, span_y = X1 - X0, Y1 - Y0
+
+    def dots(xy):
+        uv = to_axes.transform(np.asarray(xy, dtype=float).reshape(-1, 2))
+        px = X0 + uv[:, 0] * span_x
+        py = Y1 - uv[:, 1] * span_y
+        ok = np.isfinite(px) & np.isfinite(py)
+        # clamp far-away points so Bresenham stays cheap
+        px = np.clip(np.nan_to_num(px), X0 - span_x, X1 + span_x).round().astype(int)
+        py = np.clip(np.nan_to_num(py), Y0 - span_y, Y1 + span_y).round().astype(int)
+        return px, py, ok
+
+    def plot(x, y, color):
+        if X0 <= x <= X1 and Y0 <= y <= Y1:
+            canvas.set(x, y, color)
+
+    # Bars / histograms: filled rectangles.
+    for patch in ax.patches:
+        if isinstance(patch, Rectangle) and patch.get_visible():
+            bx, by = patch.get_x(), patch.get_y()
+            px, py, ok = dots([(bx, by), (bx + patch.get_width(), by + patch.get_height())])
+            if ok.all():
+                color = _mpl_hex(patch.get_facecolor())
+                for x in range(min(px), max(px) + 1):
+                    for y in range(min(py), max(py) + 1):
+                        plot(x, y, color)
+
+    # Lines (with or without markers).
+    for ln in ax.get_lines():
+        if not ln.get_visible():
+            continue
+        px, py, ok = dots(ln.get_xydata())
+        color = _mpl_hex(ln.get_color())
+        connect = ln.get_linestyle() not in ("None", "", " ")
+        for i in range(len(px)):
+            if not ok[i]:
+                continue
+            if connect and i > 0 and ok[i - 1]:
+                canvas.line(px[i - 1], py[i - 1], px[i], py[i], color, plot)
+            else:
+                plot(px[i], py[i], color)
+
+    # Scatter plots.
+    for coll in ax.collections:
+        if isinstance(coll, PathCollection) and coll.get_visible():
+            offsets = coll.get_offsets()
+            if len(offsets) == 0:
+                continue
+            px, py, ok = dots(offsets)
+            faces = coll.get_facecolors()
+            for i in range(len(px)):
+                if ok[i]:
+                    rgba = faces[i % len(faces)] if len(faces) else (0, 0, 0, 1)
+                    plot(px[i], py[i], _mpl_hex(rgba[:3]))
+
+    # Frame: left and bottom axis lines.
+    for y in range(Y0, Y1 + 1):
+        canvas.set(X0 - 1, y)
+    for x in range(X0 - 1, X1 + 1):
+        canvas.set(x, Y1 + 1)
+
+    # Tick labels.
+    for v, text in yticks:
+        (_, ty), = to_axes.transform([(ax.get_xlim()[0], v)])
+        row = int(round((Y1 - ty * span_y) / 4 - 0.4))
+        if top <= row <= bottom:
+            canvas.text(left - 1 - len(text), row, text)
+    last_end = -1
+    for v, text in _ticks(ax.xaxis, *ax.get_xlim()):
+        (tx, _), = to_axes.transform([(v, ax.get_ylim()[0])])
+        col = int(round((X0 + tx * span_x) / 2)) - len(text) // 2
+        col = max(x0, min(col, x1 - len(text)))
+        if col > last_end:
+            canvas.text(col, bottom + 1, text)
+            last_end = col + len(text)
+
+    if title:
+        canvas.text(left + max(0, (right - left - len(title)) // 2), y0, title[: x1 - x0])
+    if ax.get_xlabel():
+        xl = ax.get_xlabel()
+        canvas.text(left + max(0, (right - left - len(xl)) // 2), bottom + 2, xl[: x1 - x0])
+
+    # Legend, top right inside the plot area.
+    legend = ax.get_legend()
+    if legend is not None:
+        handles = getattr(legend, "legend_handles", None) or getattr(legend, "legendHandles", [])
+        entries = [(t.get_text(), h) for t, h in zip(legend.get_texts(), handles)]
+        width = max((len(t) for t, _ in entries), default=0) + 2
+        for k, (text, handle) in enumerate(entries):
+            color = None
+            for getter in ("get_color", "get_facecolor"):
+                if hasattr(handle, getter):
+                    c = getattr(handle, getter)()
+                    color = _mpl_hex(c[0] if hasattr(c, "ndim") and c.ndim == 2 else c)
+                    break
+            canvas.text(right - width, top + k, "━", color)
+            canvas.text(right - width + 2, top + k, text)
+
+
+def render_figure(fig, width=80, max_height=24):
+    """Draw a matplotlib figure with braille lines and plain-text labels."""
+    w_px, h_px = fig.bbox.width, fig.bbox.height
+    width, height = fit(width, max_height, w_px, h_px)
+    canvas = Canvas(width, height)
+    if fig._suptitle is not None and fig._suptitle.get_text():
+        canvas.text(max(0, (width - len(fig._suptitle.get_text())) // 2), 0, fig._suptitle.get_text())
+    for ax in fig.axes:
+        if ax.get_visible() and ax.axison:
+            _draw_axes(canvas, ax, _ax_rect(ax, width, height))
     return {"segments": canvas.segments(), "width": width, "height": height}
