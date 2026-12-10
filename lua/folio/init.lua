@@ -1,0 +1,603 @@
+local api = vim.api
+local nb = require("folio.notebook")
+local ui = require("folio.ui")
+local Kernel = require("folio.kernel")
+
+local M = {}
+
+M.config = {
+  python = nil, -- python with jupyter_client; defaults to $VIRTUAL_ENV, g:python3_host_prog, python3
+  max_output_lines = 30,
+  keymaps = {
+    run_and_next = { "<S-CR>", "<leader>nn" },
+    run = { "<C-CR>", "<leader>nr" },
+    run_all = "<leader>na",
+    interrupt = "<leader>ni",
+    restart = "<leader>nR",
+    clear = "<leader>nc",
+    output = "<leader>no",
+    new_below = "<leader>nj",
+    new_above = "<leader>nk",
+    toggle_type = "<leader>nm",
+    next_cell = "]c",
+    prev_cell = "[c",
+    textobj_inner = "ic",
+    textobj_around = "ac",
+  },
+}
+
+-- Per-buffer state: { nb, cells = {[mark] = cell_state}, pending = {[req] = mark}, kernel, ... }
+M.buffers = {}
+
+-- Extmarks that identify cells: one per header line, carrying per-cell state across edits.
+local KEY_NS = api.nvim_create_namespace("folio_cells")
+
+local function python()
+  if M.config.python then
+    return M.config.python
+  end
+  local venv = vim.env.VIRTUAL_ENV
+  if venv and vim.fn.executable(venv .. "/bin/python") == 1 then
+    return venv .. "/bin/python"
+  end
+  return vim.g.python3_host_prog or "python3"
+end
+
+local function new_key(buf, row, st, bst)
+  local id = api.nvim_buf_set_extmark(buf, KEY_NS, row, 0, { invalidate = true, undo_restore = true })
+  bst.cells[id] = st or {}
+  return id
+end
+
+local function key_at(buf, row, bst, seen)
+  local marks = api.nvim_buf_get_extmarks(buf, KEY_NS, { row, 0 }, { row, -1 }, { details = true })
+  for _, m in ipairs(marks) do
+    if not m[4].invalid and not seen[m[1]] and bst.cells[m[1]] then
+      return m[1]
+    end
+  end
+  return new_key(buf, row, nil, bst)
+end
+
+--- Parse the buffer into cells: { header = row|nil, first, last, type, key }.
+--- Rows are 0-based; `last < first` means an empty cell.
+function M.cells(buf)
+  buf = (buf == nil or buf == 0) and api.nvim_get_current_buf() or buf
+  local bst = M.buffers[buf]
+  local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+  local cells, cur, seen = {}, nil, {}
+  local function close(last)
+    if cur then
+      cur.last = last
+      cells[#cells + 1] = cur
+    end
+  end
+  for i, line in ipairs(lines) do
+    local row = i - 1
+    if nb.is_header(line) then
+      close(row - 1)
+      local key = key_at(buf, row, bst, seen)
+      seen[key] = true
+      cur = { header = row, first = row + 1, type = nb.header_type(line), key = key }
+    elseif not cur then
+      cur = { first = row, type = "code" } -- lines before the first header
+    end
+  end
+  close(#lines - 1)
+  return cells
+end
+
+local function cell_at(cells, row)
+  for i, c in ipairs(cells) do
+    if row <= math.max(c.last, c.header or c.first) then
+      return c, i
+    end
+  end
+  return cells[#cells], #cells
+end
+
+local function current(buf)
+  local cells = M.cells(buf)
+  local row = api.nvim_win_get_cursor(0)[1] - 1
+  local cell, idx = cell_at(cells, row)
+  return cell, idx, cells
+end
+
+local function content(buf, cell)
+  if cell.last < cell.first then
+    return {}
+  end
+  return api.nvim_buf_get_lines(buf, cell.first, cell.last + 1, false)
+end
+
+-- Rendering is debounced: output events can arrive in bursts.
+function M.render(buf)
+  local bst = M.buffers[buf]
+  if not bst or bst.render_queued then
+    return
+  end
+  bst.render_queued = true
+  vim.defer_fn(function()
+    bst.render_queued = false
+    if api.nvim_buf_is_valid(buf) and M.buffers[buf] == bst then
+      ui.render(buf, bst, M.cells(buf), M.config)
+    end
+  end, 15)
+end
+
+---------------------------------------------------------------------------
+-- Kernel
+---------------------------------------------------------------------------
+
+local function on_event(buf, ev)
+  local bst = M.buffers[buf]
+  if not bst then
+    return
+  end
+  local st = ev.req and bst.cells[bst.pending[ev.req]]
+  if ev.type == "output" and st then
+    local outs, o = st.outputs, ev.output
+    local last = outs[#outs]
+    if o.output_type == "stream" and last and last.output_type == "stream" and last.name == o.name then
+      last.text = nb.join(last.text) .. o.text
+    else
+      outs[#outs + 1] = o
+    end
+  elseif ev.type == "clear" and st then
+    st.outputs = {}
+  elseif ev.type == "done" then
+    if st then
+      st.running = false
+      if ev.status ~= "aborted" and ev.execution_count ~= vim.NIL then
+        st.execution_count = ev.execution_count
+      end
+    end
+    bst.pending[ev.req] = nil
+    if api.nvim_buf_is_valid(buf) then
+      vim.bo[buf].modified = true
+    end
+  elseif ev.type == "fatal" or ev.type == "exit" then
+    for req, key in pairs(bst.pending) do
+      if bst.cells[key] then
+        bst.cells[key].running = false
+      end
+      bst.pending[req] = nil
+    end
+    if ev.type == "fatal" then
+      vim.notify("folio: " .. ev.message, vim.log.levels.ERROR)
+    elseif ev.code ~= 0 and not bst.closing then
+      vim.notify("folio: kernel bridge exited (" .. ev.code .. ")\n" .. ev.stderr, vim.log.levels.ERROR)
+    end
+  end
+  M.render(buf)
+end
+
+local function kernel(buf)
+  local bst = M.buffers[buf]
+  if not bst.kernel then
+    bst.kernel = Kernel.new({
+      python = python(),
+      name = bst.kernel_name,
+      cwd = vim.fn.fnamemodify(bst.path, ":p:h"),
+      on_event = function(ev)
+        on_event(buf, ev)
+      end,
+    })
+  end
+  return bst.kernel
+end
+
+local function run_cell(buf, cell)
+  if cell.type ~= "code" then
+    return
+  end
+  local bst = M.buffers[buf]
+  local code = table.concat(content(buf, cell), "\n")
+  if not cell.key then
+    return vim.notify("folio: add a `# %%` header above this code to run it", vim.log.levels.WARN)
+  end
+  local st = bst.cells[cell.key]
+  st.outputs = {}
+  st.running = true
+  bst.pending[kernel(buf):execute(code)] = cell.key
+end
+
+local function goto_cell(cell)
+  local row = cell.last >= cell.first and cell.first or (cell.header or cell.first)
+  api.nvim_win_set_cursor(0, { row + 1, 0 })
+end
+
+local function insert_cell(buf, row, cell_type)
+  api.nvim_buf_set_lines(buf, row, row, false, { nb.header_for(cell_type or "code"), "" })
+  api.nvim_win_set_cursor(0, { row + 2, 0 })
+  M.render(buf)
+end
+
+---------------------------------------------------------------------------
+-- Actions (all operate on the current buffer)
+---------------------------------------------------------------------------
+
+local A = {}
+
+function A.run()
+  local buf = api.nvim_get_current_buf()
+  run_cell(buf, (current(buf)))
+  M.render(buf)
+end
+
+function A.run_and_next()
+  local buf = api.nvim_get_current_buf()
+  local cell, idx, cells = current(buf)
+  run_cell(buf, cell)
+  if cells[idx + 1] then
+    goto_cell(cells[idx + 1])
+  else
+    insert_cell(buf, cell.last + 1)
+  end
+  M.render(buf)
+end
+
+function A.run_all()
+  local buf = api.nvim_get_current_buf()
+  for _, cell in ipairs(M.cells(buf)) do
+    run_cell(buf, cell)
+  end
+  M.render(buf)
+end
+
+function A.run_above()
+  local buf = api.nvim_get_current_buf()
+  local _, idx, cells = current(buf)
+  for i = 1, idx - 1 do
+    run_cell(buf, cells[i])
+  end
+  M.render(buf)
+end
+
+function A.interrupt()
+  local bst = M.buffers[api.nvim_get_current_buf()]
+  if bst.kernel then
+    bst.kernel:interrupt()
+  end
+end
+
+function A.restart()
+  local buf = api.nvim_get_current_buf()
+  local bst = M.buffers[buf]
+  for _, st in pairs(bst.cells) do
+    st.running = false
+  end
+  kernel(buf):restart()
+  M.render(buf)
+end
+
+function A.clear()
+  local buf = api.nvim_get_current_buf()
+  local cell = current(buf)
+  if cell.key then
+    local st = M.buffers[buf].cells[cell.key]
+    st.outputs, st.execution_count = {}, nil
+    vim.bo[buf].modified = true
+  end
+  M.render(buf)
+end
+
+function A.clear_all()
+  local buf = api.nvim_get_current_buf()
+  for _, st in pairs(M.buffers[buf].cells) do
+    st.outputs, st.execution_count = {}, nil
+  end
+  vim.bo[buf].modified = true
+  M.render(buf)
+end
+
+--- Show the full output of the current cell in a scratch split.
+function A.output()
+  local buf = api.nvim_get_current_buf()
+  local cell = current(buf)
+  local st = cell.key and M.buffers[buf].cells[cell.key] or {}
+  local lines = vim.tbl_map(function(l)
+    return l[1]
+  end, ui.output_lines(st.outputs))
+  if #lines == 0 then
+    return vim.notify("folio: cell has no output")
+  end
+  vim.cmd("botright new")
+  local out = api.nvim_get_current_buf()
+  api.nvim_buf_set_lines(out, 0, -1, false, lines)
+  vim.bo[out].buftype, vim.bo[out].bufhidden, vim.bo[out].modifiable = "nofile", "wipe", false
+  api.nvim_buf_set_name(out, ("folio://output/%d/%d"):format(buf, cell.key))
+  vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = out })
+end
+
+function A.new_below()
+  local buf = api.nvim_get_current_buf()
+  local cell = current(buf)
+  insert_cell(buf, math.max(cell.last, cell.header or cell.first) + 1)
+  vim.cmd.startinsert()
+end
+
+function A.new_above()
+  local buf = api.nvim_get_current_buf()
+  local cell = current(buf)
+  insert_cell(buf, cell.header or cell.first)
+  vim.cmd.startinsert()
+end
+
+function A.toggle_type()
+  local buf = api.nvim_get_current_buf()
+  local cell = current(buf)
+  local to = cell.type == "code" and "markdown" or "code"
+  local lines = vim.tbl_map(to == "code" and nb.uncomment or nb.comment, content(buf, cell))
+  if cell.last >= cell.first then
+    api.nvim_buf_set_lines(buf, cell.first, cell.last + 1, false, lines)
+  end
+  if cell.header then
+    -- Edit after "# %%" only: replacing the whole line would drop the cell's extmark (and state).
+    local line = api.nvim_buf_get_lines(buf, cell.header, cell.header + 1, false)[1]
+    api.nvim_buf_set_text(buf, cell.header, 4, cell.header, #line, { nb.header_for(to):sub(5) })
+  else
+    api.nvim_buf_set_lines(buf, cell.first, cell.first, false, { nb.header_for(to) })
+  end
+  M.render(buf)
+end
+
+function A.next_cell()
+  local _, idx, cells = current(0)
+  local target = cells[math.min(idx + vim.v.count1, #cells)]
+  goto_cell(target)
+end
+
+function A.prev_cell()
+  local _, idx, cells = current(0)
+  goto_cell(cells[math.max(idx - vim.v.count1, 1)])
+end
+
+--- Linewise cell text object: inner = cell body, around = header + body.
+function M.textobj(around)
+  local cell = current(0)
+  local first = around and (cell.header or cell.first) or cell.first
+  local last = cell.last
+  if not around then
+    local lines = content(0, cell)
+    while last >= first and lines[last - first + 1]:match("^%s*$") do
+      last = last - 1
+    end
+  end
+  if last < first then
+    return
+  end
+  api.nvim_win_set_cursor(0, { first + 1, 0 })
+  vim.cmd("normal! V")
+  api.nvim_win_set_cursor(0, { last + 1, 0 })
+end
+
+M.actions = A
+
+---------------------------------------------------------------------------
+-- Buffer lifecycle
+---------------------------------------------------------------------------
+
+local COMMANDS = {
+  NbRun = A.run,
+  NbRunNext = A.run_and_next,
+  NbRunAll = A.run_all,
+  NbRunAbove = A.run_above,
+  NbInterrupt = A.interrupt,
+  NbRestart = A.restart,
+  NbClear = A.clear,
+  NbClearAll = A.clear_all,
+  NbOutput = A.output,
+  NbNewBelow = A.new_below,
+  NbNewAbove = A.new_above,
+  NbToggleType = A.toggle_type,
+}
+
+local function map(modes, lhs, rhs, buf, desc)
+  if not lhs then
+    return
+  end
+  modes = type(modes) == "table" and modes or { modes }
+  for _, l in ipairs(type(lhs) == "table" and lhs or { lhs }) do
+    -- Leader mappings in insert mode would fire while typing text.
+    local m = l:lower():find("<leader>", 1, true) and vim.tbl_filter(function(x)
+      return x ~= "i"
+    end, modes) or modes
+    vim.keymap.set(m, l, rhs, { buffer = buf, desc = "folio: " .. desc, silent = true })
+  end
+end
+
+local function attach(buf)
+  for name, fn in pairs(COMMANDS) do
+    api.nvim_buf_create_user_command(buf, name, fn, {})
+  end
+
+  local k = M.config.keymaps
+  map({ "n", "i" }, k.run_and_next, function()
+    vim.cmd.stopinsert()
+    A.run_and_next()
+  end, buf, "run cell and go to next")
+  map({ "n", "i" }, k.run, function()
+    vim.cmd.stopinsert()
+    A.run()
+  end, buf, "run cell")
+  map("n", k.run_all, A.run_all, buf, "run all cells")
+  map("n", k.interrupt, A.interrupt, buf, "interrupt kernel")
+  map("n", k.restart, A.restart, buf, "restart kernel")
+  map("n", k.clear, A.clear, buf, "clear cell output")
+  map("n", k.output, A.output, buf, "show cell output")
+  map("n", k.new_below, A.new_below, buf, "new cell below")
+  map("n", k.new_above, A.new_above, buf, "new cell above")
+  map("n", k.toggle_type, A.toggle_type, buf, "toggle markdown/code")
+  map({ "n", "x", "o" }, k.next_cell, A.next_cell, buf, "next cell")
+  map({ "n", "x", "o" }, k.prev_cell, A.prev_cell, buf, "previous cell")
+  map({ "x", "o" }, k.textobj_inner, ":<C-u>lua require('folio').textobj(false)<CR>", buf, "inner cell")
+  map({ "x", "o" }, k.textobj_around, ":<C-u>lua require('folio').textobj(true)<CR>", buf, "around cell")
+
+  local group = api.nvim_create_augroup("folio_buf_" .. buf, { clear = true })
+  api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "WinResized", "VimResized" }, {
+    group = group,
+    buffer = buf,
+    callback = function()
+      M.render(buf)
+    end,
+  })
+  api.nvim_create_autocmd("BufWinEnter", {
+    group = group,
+    buffer = buf,
+    callback = function()
+      vim.wo.conceallevel = 2
+      vim.wo.concealcursor = ""
+      M.render(buf)
+    end,
+  })
+  api.nvim_create_autocmd({ "BufWipeout", "BufDelete" }, {
+    group = group,
+    buffer = buf,
+    callback = function()
+      local bst = M.buffers[buf]
+      if bst and bst.kernel then
+        bst.closing = true
+        bst.kernel:shutdown(1000)
+      end
+      M.buffers[buf] = nil
+      api.nvim_del_augroup_by_id(group)
+    end,
+  })
+end
+
+--- BufReadCmd handler: load a notebook into `buf`.
+function M.open(buf, path)
+  path = vim.fn.fnamemodify(path, ":p")
+  local ok, doc = pcall(nb.read, path)
+  if not ok then
+    vim.notify(doc, vim.log.levels.ERROR)
+    return
+  end
+  local lines, rows, cells = nb.to_lines(doc)
+  local meta = doc.metadata or {}
+  local old = M.buffers[buf] -- :e! reload keeps the running kernel
+  local bst = {
+    nb = doc,
+    path = path,
+    cells = {},
+    pending = old and old.pending or {},
+    kernel = old and old.kernel,
+    kernel_name = (meta.kernelspec or {}).name or "python3",
+    with_id = (doc.nbformat_minor or 0) >= 5,
+  }
+  doc.cells = nil
+  M.buffers[buf] = bst
+
+  api.nvim_buf_clear_namespace(buf, KEY_NS, 0, -1)
+  local undolevels = vim.bo[buf].undolevels
+  vim.bo[buf].undolevels = -1
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].undolevels = undolevels
+
+  for i, row in ipairs(rows) do
+    local c = cells[i]
+    new_key(buf, row, {
+      id = c.id,
+      metadata = c.metadata,
+      attachments = c.attachments,
+      outputs = c.outputs or {},
+      execution_count = c.execution_count ~= vim.NIL and c.execution_count or nil,
+    }, bst)
+  end
+
+  vim.bo[buf].buftype = "acwrite"
+  vim.bo[buf].swapfile = false
+  vim.bo[buf].modified = false
+  vim.bo[buf].filetype = (meta.language_info or {}).name or (meta.kernelspec or {}).language or "python"
+  if not old then
+    attach(buf)
+  end
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    vim.wo[win].conceallevel = 2
+    vim.wo[win].concealcursor = ""
+  end
+  M.render(buf)
+end
+
+--- BufWriteCmd handler: serialize the buffer back to .ipynb.
+function M.write(buf, path)
+  local bst = M.buffers[buf]
+  if not bst then
+    return
+  end
+  path = vim.fn.fnamemodify(path, ":p")
+  local doc = {}
+  for k, v in pairs(bst.nb) do
+    doc[k] = v
+  end
+  doc.cells = {}
+  for _, cell in ipairs(M.cells(buf)) do
+    local st = cell.key and bst.cells[cell.key] or {}
+    doc.cells[#doc.cells + 1] = nb.make_cell(cell.type, content(buf, cell), st, bst.with_id)
+  end
+  doc.nbformat = doc.nbformat or 4
+  doc.nbformat_minor = doc.nbformat_minor or 5
+  doc.metadata = doc.metadata or vim.empty_dict()
+
+  local ok, err = pcall(nb.write, path, doc)
+  if not ok then
+    return vim.notify(err, vim.log.levels.ERROR)
+  end
+  if path == vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":p") then
+    vim.bo[buf].modified = false
+  end
+  vim.notify(("folio: wrote %s (%d cells)"):format(vim.fn.fnamemodify(path, ":~:."), #doc.cells))
+end
+
+--- Statusline helper: "python3 ● idle" for notebook buffers, "" otherwise.
+function M.status(buf)
+  local bst = M.buffers[buf or api.nvim_get_current_buf()]
+  if not bst then
+    return ""
+  end
+  local state = bst.kernel and bst.kernel.state or "stopped"
+  return bst.kernel_name .. " ● " .. state
+end
+
+function M.init()
+  if M._initialized then
+    return
+  end
+  M._initialized = true
+  ui.highlights()
+  local group = api.nvim_create_augroup("folio", { clear = true })
+  api.nvim_create_autocmd("BufReadCmd", {
+    group = group,
+    pattern = "*.ipynb",
+    callback = function(ev)
+      M.open(ev.buf, ev.match)
+    end,
+  })
+  api.nvim_create_autocmd({ "BufWriteCmd", "FileWriteCmd" }, {
+    group = group,
+    pattern = "*.ipynb",
+    callback = function(ev)
+      M.write(ev.buf, ev.match)
+    end,
+  })
+  api.nvim_create_autocmd("ColorScheme", { group = group, callback = ui.highlights })
+  api.nvim_create_autocmd("VimLeavePre", {
+    group = group,
+    callback = function()
+      for _, bst in pairs(M.buffers) do
+        if bst.kernel then
+          bst.closing = true
+          bst.kernel:shutdown(1500)
+        end
+      end
+    end,
+  })
+end
+
+function M.setup(opts)
+  M.config = vim.tbl_deep_extend("force", M.config, opts or {})
+  M.init()
+end
+
+return M
