@@ -23,16 +23,16 @@ trap cleanup EXIT
 
 mkdir -p "$OUT"
 
-session() { # session STYLE HEIGHT [NOTEBOOK]: (re)start nvim on a fresh copy of a notebook
-  local nb=${3:-demo}
+session() { # session STYLE HEIGHT [NOTEBOOK] [EXTRA_OPTS]: (re)start nvim on a fresh copy of a notebook
+  local nb=${3:-demo} extra=${4:-}
   "${TMUX_CMD[@]}" kill-server 2>/dev/null || true
   cp "$ROOT/examples/$nb.ipynb" "$TMP/$nb.ipynb"
   "${TMUX_CMD[@]}" new-session -d -s shot -x "$W" -y "$2" \
     "nvim -u NONE -i NONE --cmd 'set rtp^=$ROOT' \
       --cmd 'set termguicolors noswapfile laststatus=0 noruler noshowcmd shortmess+=F' \
-      --cmd \"lua require('folio').setup({ python = '$PY', style = '$1' })\" \
+      --cmd \"lua require('folio').setup({ python = '$PY', style = '$1', $extra })\" \
       -c 'syntax on' $TMP/$nb.ipynb"
-  wait_for "markdown"
+  wait_for "Run all" # the toolbar is up
 }
 
 keys() { "${TMUX_CMD[@]}" send-keys -t shot "$@"; }
@@ -54,8 +54,13 @@ shot() { # shot NAME: freeze the current screen into docs/screenshots/NAME.png
   # freeze resets at each line, so repeat the active SGR state at every line start
   "${TMUX_CMD[@]}" capture-pane -t shot -e -p | python3 -c '
 import re, sys
+lines = sys.stdin.read().split("\n")
+# drop the empty screen below the last cell ("~" lines, blank lines)
+visible = lambda l: re.sub(r"\x1b\[[0-9;]*m", "", l).strip()
+while lines and visible(lines[-1]) in ("", "~"):
+    lines.pop()
 state = []
-for line in sys.stdin.read().split("\n"):
+for line in lines:
     prefix = "".join(state)
     for params in re.findall(r"\x1b\[([0-9;]*)m", line):
         if params in ("", "0"):
@@ -81,10 +86,15 @@ run_all() { # run_all LAST_HEADER LAST_OUTPUT: run everything, wait for the last
   sleep 1
 }
 
+# hero: one cell and its plot, nothing below
+session box 60 lorenz "plot = { width = 96, max_height = 30 }"
+keys ':NbRunAll' Enter
+wait_for "Lorenz attractor⠀"
+keys 'gg' && shot plot
+
 session box "$H"
 run_all "In \[6\]" "ZeroDivisionError: division by zero"
 keys 'gg' && shot overview
-keys '/import numpy' Enter 'k' 'zt' && shot plot
 keys '/rng = np' Enter 'k' 'zt' && shot scatter
 
 # the two cell styles side by side, cursor in the second code cell
