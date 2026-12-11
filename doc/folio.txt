@@ -1,0 +1,219 @@
+*folio.txt*   Jupyter notebooks inside Neovim
+
+Author:  George Kiritsis
+License: MIT
+
+==============================================================================
+CONTENTS                                                      *folio-contents*
+
+  1. Introduction ............................................ |folio-intro|
+  2. Setup ................................................... |folio-setup|
+  3. Notebooks ............................................... |folio-notebooks|
+  4. Keys .................................................... |folio-keys|
+  5. Commands ................................................ |folio-commands|
+  6. Toolbar ................................................. |folio-toolbar|
+  7. Outputs: plots, tables, arrays, progress ................ |folio-outputs|
+  8. Completion and help ..................................... |folio-completion|
+  9. Variables and the data viewer ........................... |folio-data|
+ 10. Kernels ................................................. |folio-kernels|
+ 11. Configuration ........................................... |folio-config|
+ 12. Highlights .............................................. |folio-highlights|
+
+==============================================================================
+1. INTRODUCTION                                                  *folio-intro*
+
+folio opens `.ipynb` files as a notebook: cells in rounded frames with
+`In [n]`, outputs under each cell, a toolbar, and a real Jupyter kernel behind
+it. Plots are drawn with braille characters, DataFrames as tables, and the
+kernel feeds completion, help and a variable explorer. You edit with plain
+Vim the whole time.
+
+==============================================================================
+2. SETUP                                                         *folio-setup*
+
+Requirements: Neovim 0.10+, and a Python with `jupyter_client` and
+`ipykernel` (plus `pillow`/`numpy` for raster plots). With lazy.nvim: >lua
+
+  { "GeorgeKiritsis/folio.nvim", lazy = false, opts = {} }
+<
+`lazy = false` matters: folio has to handle `*.ipynb` before the file is read.
+Run |:checkhealth| folio to see which python folio uses and what it found.
+
+==============================================================================
+3. NOTEBOOKS                                                 *folio-notebooks*
+
+`:edit foo.ipynb` shows the notebook as one buffer. Cells are separated by
+header lines (jupytext "percent" format), which folio draws as frames:
+>
+  # %%              a code cell
+  # %% [markdown]   a markdown cell (its lines are kept as `# ` comments)
+<
+The buffer stays valid Python, so LSP and treesitter work. Outputs, execution
+counts and cell ids belong to the header line, so they follow the cell when
+you move, edit or undo. `:w` writes a normal `.ipynb`.
+
+Outputs of the very last cell sit below the last line; use `<C-e>` to scroll
+them into view, or |:NbOutput|.
+
+==============================================================================
+4. KEYS                                                           *folio-keys*
+
+Buffer-local in notebooks. Change or disable (set to false) any of them in
+`opts.keymaps` (see |folio-config|).
+
+  <S-CR>  <leader>nn   run cell, go to the next one (adds one at the end)
+  <C-CR>  <leader>nr   run cell
+  <leader>na           run all
+  <leader>nb           run this cell and the ones below
+  <leader>ni           interrupt the kernel
+  <leader>nR           restart the kernel
+  <leader>nc           clear the cell's output
+  <leader>no           full output of the cell in a split
+  <leader>nj / nk      new cell below / above
+  <leader>nm           toggle markdown <-> code
+  <leader>nK / nJ      move cell up / down
+  <leader>ns           split the cell at the cursor
+  <leader>nM           merge with the next cell
+  <leader>nv           variable explorer
+  <leader>nP           pick kernel / conda env / venv
+  K                    the kernel's help for the name under the cursor
+  ]c  [c               next / previous cell (takes a count)
+  ic  ac               cell text objects: `yic`, `dac`, `vic`, ...
+
+==============================================================================
+5. COMMANDS                                                   *folio-commands*
+
+*:NbRun* *:NbRunNext* *:NbRunAll* *:NbRunAbove* *:NbRunBelow*
+  Run the cell / run and move on / all / the ones above / this and below.
+
+*:NbInterrupt* *:NbRestart* *:NbRestartRunAll* *:NbShutdown*
+  Control the kernel.
+
+*:NbClear* *:NbClearAll* *:NbOutput*
+  Clear outputs; show the current cell's full output in a split.
+
+*:NbNewBelow* *:NbNewAbove* *:NbToggleType*
+*:NbMoveUp* *:NbMoveDown* *:NbSplit* *:NbMerge*
+  Edit cells.
+
+*:NbVars*
+  Toggle the variable explorer. See |folio-data|.
+
+*:NbView* [{expr}]
+  Open {expr} (default: the word under the cursor) in the data viewer.
+
+*:NbKernel*
+  Pick the kernel for this notebook. See |folio-kernels|.
+
+*:NbConnect* [{file} | {host}:{file}]
+  Attach to a running kernel. See |folio-kernels|.
+
+==============================================================================
+6. TOOLBAR                                                     *folio-toolbar*
+
+The window bar of notebook windows has clickable buttons: Run, Run all, Stop,
+Restart, Clear, + Cell, Vars, and the cell type (`Code ▾`). Clicking the
+kernel name opens a menu: change kernel, connect to a running kernel,
+interrupt, restart, restart & run all, clear all outputs, shut down.
+Disable it with `toolbar = false`.
+
+==============================================================================
+7. OUTPUTS                                                     *folio-outputs*
+
+Plots ~
+matplotlib figures are drawn as braille vectors (lines, scatter, bars,
+histograms, errorbars, text, legends, subplots, log scales). Figures with
+anything else (imshow, pie, fill_between, contour, 3D...) and any other image
+are rasterized to braille. Saved plots show without starting a kernel.
+
+Tables ~
+pandas and polars frames are drawn as tables, cut to the first and last rows
+(around a `┆` row) and columns (around a `…` column) when big.
+
+Arrays ~
+Big numpy arrays and torch tensors show shape, dtype, device and
+min/max/mean above a short preview.
+
+Progress and live outputs ~
+`tqdm` draws a colored bar. Display handles update in place
+(`h = display(x, display_id=True); h.update(y)`), and
+`clear_output(wait=True)` replaces the output without flicker.
+
+Timing ~
+Every cell shows how long it took; a running cell counts up.
+
+All extra outputs are stored next to the usual ones (`image/png`,
+`text/html`...), so Jupyter still opens the notebook as always.
+
+==============================================================================
+8. COMPLETION AND HELP                                      *folio-completion*
+
+The kernel knows live objects: `df.` offers a DataFrame's real columns.
+With nvim-cmp, folio adds a `folio` source first in notebook buffers;
+without it, use 'omnifunc' (`<C-x><C-o>`). `K` shows the kernel's help in a
+float and falls back to LSP hover when the kernel has nothing.
+
+==============================================================================
+9. VARIABLES AND THE DATA VIEWER                                 *folio-data*
+
+|:NbVars| opens a side panel with the kernel's variables: name, type, shape,
+dtype, memory, value. It refreshes after each run. In the panel:
+  <CR>   open a frame / array in the viewer, or show any other value
+  r      refresh
+  q      close
+
+|:NbView| opens a frame, Series, polars frame, array or tensor in a tab as
+plain text (search and yank work); column names stay in the window bar.
+Rows load from the kernel 200 at a time. In the viewer:
+  s      sort by the column under the cursor (ascending, descending, off)
+  f      filter with a pandas query, e.g. `price > 10 and city == "Athens"`
+  d      open `describe()`
+  r      reload
+  q      close
+
+==============================================================================
+10. KERNELS                                                    *folio-kernels*
+
+folio runs a small Python bridge (`python/folio_sidecar.py`) with the python
+from the `python` option, else $VIRTUAL_ENV, else |g:python3_host_prog|, else
+`python3`. Each notebook gets its own kernel, started on the first run.
+
+|:NbKernel| lists Jupyter kernelspecs, conda envs (from
+`~/.conda/environments.txt`) and the active venv that have ipykernel. An env
+runs through a temporary kernelspec: nothing is installed. The choice is
+saved in the notebook metadata (`metadata.folio.python`).
+
+|:NbConnect| attaches to a kernel that is already running:
+  :NbConnect                         pick one from `jupyter --runtime-dir`
+  :NbConnect path/kernel-1.json      a connection file
+  :NbConnect me@gpu:/path/k-1.json   over ssh: scp the file, forward ports
+The ssh form needs key-based login. folio doesn't restart or shut down an
+attached kernel; closing the notebook leaves it running.
+
+==============================================================================
+11. CONFIGURATION                                               *folio-config*
+>lua
+  require("folio").setup({
+    python = nil,
+    style = "box",            -- or "bar"
+    toolbar = true,
+    completion = true,
+    max_output_lines = 30,
+    images = "braille",       -- or "placeholder"
+    plot = { width = 80, max_height = 24, mode = "auto" },  -- mode: "raster"
+    tables = { max_rows = 20, max_cols = 30, max_cell_width = 30 },  -- or false
+    keymaps = { ... },        -- see |folio-keys|; false disables one
+  })
+<
+`require("folio").status()` returns e.g. `python3 ● idle` for a statusline.
+
+==============================================================================
+12. HIGHLIGHTS                                              *folio-highlights*
+
+All defined with `default`, so colorschemes can override them:
+FolioBorder FolioBorderActive FolioCount FolioRunning FolioLabel FolioOutput
+FolioOutputBorder FolioStderr FolioError FolioMuted FolioMarkdown
+FolioMarkdownHeading FolioKernelIdle FolioKernelBusy FolioKernelDead
+FolioPlot FolioTableHeader FolioToolbar FolioToolbarButton FolioProgress
+
+ vim:tw=78:ts=8:ft=help:norl:
