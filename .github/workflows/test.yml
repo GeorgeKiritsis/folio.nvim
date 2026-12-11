@@ -38,3 +38,6 @@ jobs:
 
       - name: data science features (neovim)
         run: FOLIO_PYTHON=$(which python) nvim --headless -u NONE -l tests/features.lua
+
+      - name: markdown + latex (neovim)
+        run: nvim --headless -u NONE -l tests/markdown.lua

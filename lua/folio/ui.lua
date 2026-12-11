@@ -1,6 +1,8 @@
 -- Decorations: cell header bars, inline outputs, markdown styling.
 local api = vim.api
 local nb = require("folio.notebook")
+local markdown = require("folio.markdown")
+local latex = require("folio.latex")
 
 local M = {}
 
@@ -43,6 +45,7 @@ function M.highlights()
     end
   end
   api.nvim_set_hl(0, "FolioTableHeader", { bold = true, default = true })
+  markdown.highlights()
   color_groups = {}
 end
 
@@ -214,7 +217,7 @@ local function text_lines(s)
   return out
 end
 
-local function data_lines(data, opts)
+local function data_lines(data, opts, width)
   if opts.tables and data[M.TABLE] then
     local t = decode_table(data)
     if t then
@@ -235,6 +238,20 @@ local function data_lines(data, opts)
       if data[mime] then
         return { { image = data, mime = mime } }
       end
+    end
+  end
+  if data["text/markdown"] and opts.markdown ~= false then
+    return vim.tbl_map(function(chunks)
+      return { chunks = chunks }
+    end, markdown.lines(nb.join(data["text/markdown"]), width))
+  end
+  if data["text/latex"] and opts.markdown ~= false then
+    -- sympy, IPython.display.Math / Latex; fall back to text/plain on unknown commands
+    local lines, clean = latex.display(latex.strip(nb.join(data["text/latex"])))
+    if clean or not data["text/plain"] then
+      return vim.tbl_map(function(l)
+        return { l, "FolioMarkdownMath" }
+      end, lines)
     end
   end
   if data["text/plain"] and not (data["image/png"] or data["image/jpeg"] or data["image/svg+xml"]) then
@@ -301,7 +318,9 @@ function M.array_lines(a)
 end
 
 --- Flatten a cell's outputs into { {text, hl} | {image = data, mime = mime}, ... }.
-function M.output_lines(outputs, opts)
+--- `width`: room for markdown outputs (rules, centered math).
+function M.output_lines(outputs, opts, width)
+  width = width or 80
   local lines = {}
   local function add(texts, hl)
     for _, t in ipairs(texts) do
@@ -316,7 +335,7 @@ function M.output_lines(outputs, opts)
         lines[#lines + 1] = M.progress_chunks(line) or { line, hl }
       end
     elseif t == "execute_result" or t == "display_data" then
-      for _, l in ipairs(data_lines(o.data or {}, opts)) do
+      for _, l in ipairs(data_lines(o.data or {}, opts, width)) do
         lines[#lines + 1] = type(l) == "table" and l or { l, "FolioOutput" }
       end
     elseif t == "error" then
@@ -388,6 +407,83 @@ local function header_chunks(cell, st, width, kernel, style, hl)
   push(string.rep(style.fill, math.max(3, width - used - rwidth)), hl)
   vim.list_extend(chunks, right)
   return chunks
+end
+
+local md_cache, md_cache_size = {}, 0
+
+--- A markdown cell the cursor isn't in, rendered: every source line shows its rendered
+--- text instead; extra rendered lines become virtual lines.
+local function render_markdown(buf, cell, width, padding, total)
+  if cell.last < cell.first then
+    return
+  end
+  local lines = api.nvim_buf_get_lines(buf, cell.first, cell.last + 1, false)
+  local bodies = {}
+  for i, line in ipairs(lines) do
+    bodies[i] = line:sub(#(line:match("^# ?") or "") + 1)
+  end
+  local key = width .. "\0" .. table.concat(bodies, "\n")
+  local blocks = md_cache[key]
+  if not blocks then
+    if md_cache_size > 500 then
+      md_cache, md_cache_size = {}, 0
+    end
+    blocks = markdown.render(bodies, width)
+    md_cache[key] = blocks
+    md_cache_size = md_cache_size + 1
+  end
+  local pw = dw(padding)
+  local function chunks_width(chunks)
+    local w = pw
+    for _, c in ipairs(chunks or {}) do
+      w = w + dw(c[1])
+    end
+    return w
+  end
+  for _, b in ipairs(blocks) do
+    local n = b.last - b.first + 1
+    -- does every source line fit on one screen line, both as written and rendered?
+    local fits = true
+    for k = 1, n do
+      if dw(lines[b.first + k - 1]) > total or chunks_width(b.lines[k]) > total then
+        fits = false
+      end
+    end
+    -- a block of several screen lines (an equation, a table) stays in one piece:
+    -- if it doesn't fit line by line, all of it goes into virtual lines below
+    local inline = (fits or #b.lines == 1) and b.lines or {}
+    for k = 1, n do
+      local row = cell.first + b.first + k - 2
+      local line = lines[b.first + k - 1]
+      local chunks = { { padding, "Normal" }, unpack(inline[k] or {}) }
+      if fits then
+        -- draw over the source line, padded to cover all of it
+        local cover = dw(line) - chunks_width(inline[k])
+        if cover > 0 then
+          chunks[#chunks + 1] = { string.rep(" ", cover), "Normal" }
+        end
+        api.nvim_buf_set_extmark(buf, M.ns, row, 0, { virt_text = chunks, virt_text_pos = "overlay" })
+      else
+        -- a source line that wraps: hide it and put the text in front. Hidden text still
+        -- takes room when wrapping, so it must come after the rendered text.
+        api.nvim_buf_set_extmark(buf, M.ns, row, 0, {
+          virt_text = chunks,
+          virt_text_pos = "inline",
+          right_gravity = false,
+        })
+        if #line > 0 then
+          api.nvim_buf_set_extmark(buf, M.ns, row, 0, { end_col = #line, conceal = "" })
+        end
+      end
+    end
+    local extra = {}
+    for k = #inline > 0 and n + 1 or 1, #b.lines do
+      extra[#extra + 1] = { { padding, "Normal" }, unpack(b.lines[k]) }
+    end
+    if #extra > 0 then
+      api.nvim_buf_set_extmark(buf, M.ns, cell.first + b.last - 1, 0, { virt_lines = extra })
+    end
+  end
 end
 
 local function style_markdown(buf, cell)
@@ -510,7 +606,8 @@ function M.render(buf, bst, cells, opts, get_plot, active)
     end
 
     local below = {} -- virtual lines under the cell: bottom border, then outputs
-    if box then
+    local rendered = cell.type ~= "code" and opts.markdown ~= false and i ~= active
+    if box and not rendered then
       box_sides(buf, cell, width, boxed, hl)
       if boxed then
         local b = style.bottom
@@ -520,9 +617,13 @@ function M.render(buf, bst, cells, opts, get_plot, active)
     local gutter = box and { "  ", "Normal" } or { "│ ", "FolioOutputBorder" }
 
     if cell.type ~= "code" then
-      style_markdown(buf, cell)
+      if rendered then
+        render_markdown(buf, cell, width - (box and 3 or 1), box and "  " or "", width)
+      else
+        style_markdown(buf, cell)
+      end
     elseif st.outputs and #st.outputs > 0 then
-      local out = M.output_lines(st.outputs, opts)
+      local out = M.output_lines(st.outputs, opts, width - 3)
       local max, shown, hidden = opts.max_output_lines, 0, 0
       local virt = below
       for _, l in ipairs(out) do

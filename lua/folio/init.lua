@@ -26,6 +26,7 @@ M.config = {
     max_cell_width = 30,
   },
   completion = true, -- kernel completions in nvim-cmp (or 'omnifunc' without cmp)
+  markdown = true, -- render markdown cells (and LaTeX math) while the cursor is elsewhere
   keymaps = {
     run_and_next = { "<S-CR>", "<leader>nn" },
     run = { "<C-CR>", "<leader>nr" },
@@ -530,6 +531,10 @@ function A.output()
           return seg[1]
         end, row))
       end
+    elseif l.chunks then
+      lines[#lines + 1] = table.concat(vim.tbl_map(function(c)
+        return c[1]
+      end, l.chunks))
     else
       lines[#lines + 1] = l[1]
     end
