@@ -1,0 +1,40 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        nvim: [stable, nightly]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: python packages
+        run: pip install jupyter_client ipykernel matplotlib pandas pillow numpy tqdm polars
+
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.nvim }}
+
+      - name: braille + tables
+        run: python tests/test_braille.py
+
+      - name: sidecar protocol
+        run: python tests/test_sidecar.py
+
+      - name: notebook editing (neovim)
+        run: FOLIO_PYTHON=$(which python) nvim --headless -u NONE -l tests/run.lua
+
+      - name: data science features (neovim)
+        run: FOLIO_PYTHON=$(which python) nvim --headless -u NONE -l tests/features.lua

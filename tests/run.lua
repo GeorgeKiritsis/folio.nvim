@@ -148,7 +148,8 @@ local function winbar()
   return vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true, maxwidth = 120 }).str
 end
 vim.o.columns = 120
-check("toolbar shows its buttons", winbar():find("Run all", 1, true) ~= nil, winbar())
+-- full labels or (narrow window) icons only
+check("toolbar shows its buttons", winbar():find("▶▶", 1, true) ~= nil, winbar())
 check("toolbar shows the kernel state", winbar():find("idle", 1, true) ~= nil, winbar())
 local n_before = #folio.cells(buf)
 FolioToolbarClick(6, 1, "l", "    ") -- "+ Cell"
