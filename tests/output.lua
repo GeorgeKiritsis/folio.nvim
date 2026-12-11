@@ -61,24 +61,43 @@ local term = vim.env.TERM
 vim.env.TERM = "tmux-256color"
 do
   local captured
-  local orig = vim.uv.new_tty
-  vim.uv.new_tty = function()
-    return {
-      write = function(_, d)
-        captured = d
-      end,
-    }
+  local orig = vim.uv.fs_write
+  vim.uv.fs_write = function(fd, d)
+    captured = fd == 1 and (captured or d) or captured
+    return #d
   end
   package.loaded["folio.images"] = nil
   local fresh = require("folio.images")
   fresh.lines({ ["image/png"] = png["image/png"] }, 10, 10, { "", "Normal" })
   check("tmux passthrough with doubled ESCs", captured and captured:sub(1, 8) == "\27Ptmux;\27"
     and captured:sub(-2) == "\27\\" and captured:find("\27\27_G", 1, true), captured and captured:sub(1, 30))
-  vim.uv.new_tty = orig
+  vim.uv.fs_write = orig
   package.loaded["folio.images"] = images
 end
 vim.env.TMUX = nil
 vim.env.TERM = term
+
+-- the terminal is non-blocking: writes can be partial or fail with EAGAIN; nothing may be lost
+do
+  local got, calls = {}, 0
+  local orig = vim.uv.fs_write
+  vim.uv.fs_write = function(_, d)
+    calls = calls + 1
+    if calls % 3 == 0 then
+      return nil, "EAGAIN"
+    end
+    local n = math.min(#d, 1000)
+    got[#got + 1] = d:sub(1, n)
+    return n
+  end
+  package.loaded["folio.images"] = nil
+  local fresh = require("folio.images")
+  local data = string.rep("0123456789", 1000)
+  fresh.write(data)
+  vim.uv.fs_write = orig
+  package.loaded["folio.images"] = images
+  check("partial writes are completed", table.concat(got) == data, #table.concat(got))
+end
 
 -- 2. in a notebook ---------------------------------------------------------------
 vim.o.termguicolors = true
