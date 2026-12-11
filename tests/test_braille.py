@@ -192,6 +192,22 @@ def test_table_series():
     assert [c["name"] for c in t["columns"]] == ["v"] and t["rows"][1]["index"] == "y"
 
 
+def test_log_scale_labels_are_plain_text():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots()
+    ax.plot([1, 10, 100, 1000])
+    ax.set_yscale("log")
+    ax.set_title(r"$\alpha$ decay")
+    text = "\n".join("".join(t for t, _ in row) for row in folio_braille.render_figure(fig, 60, 16)["segments"])
+    plt.close(fig)
+    assert "$" not in text and "mathdefault" not in text, text
+    assert "10³" in text and "α decay" in text, text
+
+
 def test_height_is_capped():
     from PIL import Image
 

@@ -178,10 +178,30 @@ def _ax_rect(ax, width, height):
     return (int(b.x0 * width), int((1 - b.y1) * height), int(b.x1 * width), int((1 - b.y0) * height))
 
 
+_SUPERSCRIPT = str.maketrans("0123456789-+−", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺⁻")
+_MATH_SYMBOLS = {r"\times": "×", r"\cdot": "·", r"\minus": "−", r"\pi": "π", r"\alpha": "α",
+                 r"\beta": "β", r"\mu": "μ", r"\sigma": "σ", r"\lambda": "λ", r"\theta": "θ"}
+
+
+def plain(text):
+    """Matplotlib mathtext ("$\\mathdefault{10^{-1}}$") as plain text ("10⁻¹")."""
+    import re
+
+    if "$" not in text:
+        return text
+    text = text.replace("$", "")
+    text = re.sub(r"\\mathdefault\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", r"\1", text)
+    text = re.sub(r"\^\{([^{}]*)\}", lambda m: m.group(1).translate(_SUPERSCRIPT), text)
+    text = re.sub(r"\^(.)", lambda m: m.group(1).translate(_SUPERSCRIPT), text)
+    for k, v in _MATH_SYMBOLS.items():
+        text = text.replace(k, v)
+    return text.replace("{", "").replace("}", "").replace("\\", "")
+
+
 def _ticks(axis, lo, hi):
     locs = [v for v in axis.get_major_locator()() if min(lo, hi) <= v <= max(lo, hi)]
     labels = axis.get_major_formatter().format_ticks(locs) if locs else []
-    return list(zip(locs, labels))
+    return list(zip(locs, map(plain, labels)))
 
 
 def supports(fig):
@@ -214,7 +234,7 @@ def _draw_axes(canvas, ax, rect, renderer=None):
     from matplotlib.transforms import IdentityTransform
 
     x0, y0, x1, y1 = rect
-    title = ax.get_title()
+    title = plain(ax.get_title())
     top = y0 + (1 if title else 0)
     bottom = y1 - 2 - (1 if ax.get_xlabel() else 0)  # last plot row; x tick labels go below it
     to_axes = ax.transScale + ax.transLimits  # data -> 0..1 (handles log scales)
@@ -300,7 +320,7 @@ def _draw_axes(canvas, ax, rect, renderer=None):
     # text() / annotate(): placed where matplotlib drew them (annotations only know
     # their position after a draw)
     for t in ax.texts if renderer is not None else ():
-        text = t.get_text()
+        text = plain(t.get_text())
         if not t.get_visible() or not text or "\n" in text:
             continue
         bb = t.get_window_extent(renderer)
@@ -332,14 +352,14 @@ def _draw_axes(canvas, ax, rect, renderer=None):
     if title:
         canvas.text(left + max(0, (right - left - len(title)) // 2), y0, title[: x1 - x0])
     if ax.get_xlabel():
-        xl = ax.get_xlabel()
+        xl = plain(ax.get_xlabel())
         canvas.text(left + max(0, (right - left - len(xl)) // 2), bottom + 2, xl[: x1 - x0])
 
     # Legend, top right inside the plot area.
     legend = ax.get_legend()
     if legend is not None:
         handles = getattr(legend, "legend_handles", None) or getattr(legend, "legendHandles", [])
-        entries = [(t.get_text(), h) for t, h in zip(legend.get_texts(), handles)]
+        entries = [(plain(t.get_text()), h) for t, h in zip(legend.get_texts(), handles)]
         width = max((len(t) for t, _ in entries), default=0) + 2
         for k, (text, handle) in enumerate(entries):
             color = None
