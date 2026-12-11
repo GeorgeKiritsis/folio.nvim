@@ -37,7 +37,8 @@ def _formatter(series, rows):
     return lambda v: "NaN" if v is None or (isinstance(v, float) and v != v) else str(v)
 
 
-def table(obj, max_rows=20, max_cols=30):
+def table(obj, max_rows=20, max_cols=30, shape=None):
+    """`shape` overrides the reported size (for frames cut before they got here)."""
     import pandas as pd
     from pandas.api.types import is_bool_dtype, is_numeric_dtype
 
@@ -45,6 +46,9 @@ def table(obj, max_rows=20, max_cols=30):
         obj = obj.to_frame(obj.name if obj.name is not None else "")
     n_rows, n_cols = obj.shape
     rows = _pick(n_rows, max_rows)
+    if getattr(obj, "attrs", {}).get("folio_cut"):  # already head + tail: mark the gap
+        head = (n_rows + 1) // 2
+        rows = list(range(head)) + [ELLIPSIS] + list(range(head, n_rows))
     cols = _pick(n_cols, max_cols)
 
     columns, cells_by_col = [], []
@@ -72,5 +76,5 @@ def table(obj, max_rows=20, max_cols=30):
         "columns": columns,
         "index_name": str(index_name),
         "rows": out_rows,
-        "shape": [n_rows, n_cols],
+        "shape": shape or [n_rows, n_cols],
     }
