@@ -57,6 +57,8 @@ check("max rows respected (width shrinks to keep the shape)", #tall == 5 and sel
 
 -- in tmux every sequence is wrapped in a passthrough (a fresh module, writing to a fake tty)
 vim.env.TMUX = "/tmp/tmux-1/default,1,0"
+local term = vim.env.TERM
+vim.env.TERM = "tmux-256color"
 do
   local captured
   local orig = vim.uv.new_tty
@@ -76,6 +78,7 @@ do
   package.loaded["folio.images"] = images
 end
 vim.env.TMUX = nil
+vim.env.TERM = term
 
 -- 2. in a notebook ---------------------------------------------------------------
 vim.o.termguicolors = true

@@ -34,17 +34,32 @@ for hex in ([[
   DIACRITICS[#DIACRITICS + 1] = vim.fn.nr2char(tonumber(hex, 16))
 end
 
-local tty
-
 --- Send an escape sequence to the terminal (replaced in tests).
+--- Inside tmux? $TMUX alone isn't enough: a terminal started from a tmux pane inherits it.
+local function in_tmux()
+  local term = vim.env.TERM or ""
+  return vim.env.TMUX ~= nil and (term:find("^tmux") ~= nil or term:find("^screen") ~= nil)
+end
+
 function M.write(data)
-  if vim.env.TMUX then
+  if in_tmux() then
     -- tmux passes it on with allow-passthrough on; ESCs inside are doubled
     data = "\27Ptmux;" .. data:gsub("\27", "\27\27") .. "\27\\"
   end
-  tty = tty or vim.uv.new_tty(1, false)
-  if tty then
-    tty:write(data)
+  -- Neovim keeps the terminal non-blocking, so a write may take only part of the data
+  -- (io.stdout and uv tty handles silently drop the rest): write until all of it is out
+  local off, waits = 1, 0
+  while off <= #data do
+    local n = vim.uv.fs_write(1, off == 1 and data or data:sub(off))
+    if n and n > 0 then
+      off = off + n
+    else
+      waits = waits + 1
+      if waits > 5000 then
+        return
+      end
+      vim.uv.sleep(1)
+    end
   end
 end
 
