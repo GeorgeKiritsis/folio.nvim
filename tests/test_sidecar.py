@@ -60,6 +60,14 @@ class Sidecar:
         reply, _ = self.wait(lambda e: e.get("type") == "reply" and e.get("req") == rid)
         return reply
 
+    def complete(self, code, pos, tries=3):
+        """Completion, asked again if it times out (a fresh connection, a slow CI box)."""
+        for _ in range(tries):
+            r = self.ask("complete", code=code, cursor_pos=pos)
+            if r.get("matches"):
+                return r
+        return r
+
     def close(self):
         self.send(op="shutdown")
         self.proc.stdin.close()
@@ -81,7 +89,7 @@ def test_all():
 
         # completion knows the runtime object
         sc.run("import pandas as pd\ndf = pd.DataFrame({'alpha': [1, 2], 'beta': [3.5, 4.5]})")
-        r = sc.ask("complete", code="df.alp", cursor_pos=6)
+        r = sc.complete("df.alp", 6)
         assert "alpha" in r["matches"] and r["cursor_start"] == 3, r
         r = sc.ask("complete", code="df['", cursor_pos=4)
         assert any("alpha" in m for m in r["matches"]), r
@@ -162,7 +170,7 @@ def test_all():
             remote.wait(lambda e: e.get("type") == "status" and e.get("state") == "idle")
             outs, _, _ = remote.run("print(name, 'via ssh')")
             assert outs[0]["output"]["text"] == "folio via ssh\n", outs
-            r = remote.ask("complete", code="na", cursor_pos=2)
+            r = remote.complete("na", 2)
             assert "name" in r["matches"], r
         finally:
             remote.close()

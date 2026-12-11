@@ -129,7 +129,7 @@ function M.omnifunc(findstart, _)
       pending = { items = items, start = start }
       done = true
     end)
-    vim.wait(1600, function()
+    vim.wait(3200, function()
       return done
     end, 20)
     if not pending or not pending.start then

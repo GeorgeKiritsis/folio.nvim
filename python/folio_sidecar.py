@@ -39,8 +39,9 @@ _out_lock = threading.Lock()
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # How long a question (completion, hover...) may wait; a busy kernel answers only after
-# the running cell, and an editor popup that late is worse than none.
-ASK_TIMEOUT = 1.5
+# the running cell, and an editor popup that late is worse than none. Remote kernels
+# (ssh tunnels) need more than a local one.
+ASK_TIMEOUT = 3
 
 
 def send(obj):
