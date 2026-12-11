@@ -109,6 +109,18 @@ Buffer-local in notebooks. Change or disable (set to false) any of them in
 *:NbConnect* [{file} | {host}:{file}]
   Attach to a running kernel. See |folio-kernels|.
 
+*:NbImages* [braille | kitty | placeholder]
+  How to draw images; no argument toggles braille / kitty. See |folio-images|.
+
+*:NbExport* [{format}]
+  Write the notebook (as in the buffer) next to the file. {format}:
+    html        (default) nbconvert, plots included
+    pdf webpdf  nbconvert; pdf needs xelatex, webpdf `nbconvert[webpdf]`
+    markdown latex rst script   nbconvert
+    py          the buffer as a jupytext percent `.py`, no nbconvert needed
+    ipynb       `name.stripped.ipynb`, a copy without outputs
+  nbconvert is looked up in folio's python, then in the notebook's kernel env.
+
 ==============================================================================
 6. TOOLBAR                                                     *folio-toolbar*
 
@@ -126,6 +138,15 @@ matplotlib figures are drawn as braille vectors (lines, scatter, bars,
 histograms, errorbars, text, legends, subplots, log scales). Figures with
 anything else (imshow, pie, fill_between, contour, 3D...) and any other image
 are rasterized to braille. Saved plots show without starting a kernel.
+
+Real images ~
+                                                                *folio-images*
+Braille is the default: it works in every terminal. In terminals with the
+kitty graphics protocol (kitty, Ghostty) set `images = "kitty"` (or "auto",
+or run `:NbImages kitty`) to see the real PNG. folio uses kitty's unicode
+placeholders: the image is sent once and shown by placeholder characters in
+the output lines, so it scrolls with the text and works inside tmux with
+`set -g allow-passthrough on`. Needs 'termguicolors'.
 
 Tables ~
 pandas and polars frames are drawn as tables, cut to the first and last rows
@@ -225,7 +246,8 @@ leave a blank line under it.
     completion = true,
     markdown = true,
     max_output_lines = 30,
-    images = "braille",       -- or "placeholder"
+    images = "braille",       -- "kitty", "auto" or "placeholder"
+    strip_outputs = false,    -- :w without outputs (they stay on screen)
     plot = { width = 80, max_height = 24, mode = "auto" },  -- mode: "raster"
     tables = { max_rows = 20, max_cols = 30, max_cell_width = 30 },  -- or false
     keymaps = { ... },        -- see |folio-keys|; false disables one

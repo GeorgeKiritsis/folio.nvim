@@ -31,6 +31,7 @@
   <a href="#keys">Keys</a> ·
   <a href="#toolbar">Toolbar</a> ·
   <a href="#plots">Plots</a> ·
+  <a href="#export">Export</a> ·
   <a href="#tables">Tables</a> ·
   <a href="#gallery">Gallery</a> ·
   <a href="#configuration">Configuration</a> ·
@@ -54,7 +55,9 @@
 - **A Jupyter-style toolbar.** Clickable Run, Run all, Stop, Restart, Clear, + Cell and
   cell type buttons, plus a kernel menu.
 - **Plots in any terminal.** matplotlib figures are drawn in braille right under their
-  cell, also over ssh and inside tmux.
+  cell, also over ssh and inside tmux. In kitty / Ghostty, real images if you want them.
+- **Export.** `:NbExport` to html, pdf, markdown or a `# %%` .py file, and an option to
+  strip outputs on save for clean git diffs.
 - **Rendered markdown and LaTeX.** Headings, lists, tables and code blocks, with math
   laid out in 2D (fractions, sums, matrices), in cells and in outputs (sympy, `Math`).
 - **Real tables.** pandas / polars frames as aligned, box-drawn tables, cut to the first
@@ -254,6 +257,41 @@ they work in any terminal, over ssh and inside tmux.
   to braille. This needs `pillow` and `numpy` next to `jupyter_client`.
 - Saved plots show up as soon as you open the notebook, without starting a kernel.
 
+### Real images (optional)
+
+Braille is the default because it works everywhere. If your terminal speaks the kitty
+graphics protocol (**kitty**, **Ghostty**), folio can show the real PNG instead:
+
+```lua
+require("folio").setup({ images = "kitty" })  -- or "auto": kitty when supported, else braille
+```
+
+or switch at any time with `:NbImages kitty` / `:NbImages braille` (`:NbImages` toggles).
+Images use kitty's [unicode placeholders](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders):
+the image is sent once, then shown by special characters that sit in folio's output lines
+like any other text, so it scrolls with the buffer, follows the cell when you move it and
+works **inside tmux** (with `set -g allow-passthrough on`). It needs `termguicolors`; no
+image.nvim or other plugin is required. Terminals without the protocol (iTerm2, sixel-only
+ones, plain ssh) keep the braille plots. `:checkhealth folio` tells you what works where
+you are.
+
+## Export
+
+`:NbExport {format}` writes the notebook next to the `.ipynb`, as it is in the buffer
+(saved or not):
+
+| format | what you get | needs |
+|---|---|---|
+| `html` (default) | `notebook.html`, plots included | `nbconvert` |
+| `pdf` / `webpdf` | `notebook.pdf` | `nbconvert` + xelatex / `nbconvert[webpdf]` |
+| `markdown`, `latex`, `rst`, `script` | the usual nbconvert outputs | `nbconvert` |
+| `py` | `notebook.py` in jupytext percent format (`# %%` cells) | nothing |
+| `ipynb` | `notebook.stripped.ipynb`, without outputs | nothing |
+
+**Strip outputs on save.** With `strip_outputs = true`, `:w` saves the notebook without
+outputs and execution counts, so git diffs only show code. The outputs stay on screen
+until you close the buffer.
+
 ## Tables
 
 pandas `DataFrame`s and `Series` are drawn as tables: numbers right-aligned with the same
@@ -343,7 +381,8 @@ Everything in [`examples/gallery.ipynb`](examples/gallery.ipynb), as it looks in
 - A Python that has `jupyter_client` and `ipykernel` installed (plus `pillow` and `numpy`
   for raster plots): `pip install jupyter_client ipykernel pillow numpy`
 - Tables need nothing extra; they show up whenever the notebook uses pandas or polars.
-- Optional: `nvim-cmp` (completion menu), `tqdm` (progress bars).
+- Optional: `nvim-cmp` (completion menu), `tqdm` (progress bars), `nbconvert` (`:NbExport`),
+  kitty or Ghostty for real images.
 
 Run `:checkhealth folio` to see what folio found.
 
@@ -375,7 +414,8 @@ require("folio").setup({
   completion = true,      -- kernel completions in nvim-cmp (or 'omnifunc' without cmp)
   markdown = true,        -- render markdown cells, LaTeX math and markdown / latex outputs
   max_output_lines = 30,  -- longer text output is cut (see :NbOutput)
-  images = "braille",     -- "braille" | "placeholder" (just [image/png])
+  images = "braille",     -- "braille" | "kitty" (real images) | "auto" | "placeholder" (just [image/png])
+  strip_outputs = false,  -- :w saves without outputs / execution counts (they stay on screen)
   plot = {
     width = 80,           -- max width in characters, shrinks with the window
     max_height = 24,      -- max height in lines
@@ -428,7 +468,8 @@ iTerm2 with CSI u). The `<leader>` variants work everywhere.
 Commands: `:NbRun`, `:NbRunNext`, `:NbRunAll`, `:NbRunAbove`, `:NbRunBelow`,
 `:NbInterrupt`, `:NbRestart`, `:NbRestartRunAll`, `:NbShutdown`, `:NbClear`, `:NbClearAll`,
 `:NbOutput`, `:NbNewBelow`, `:NbNewAbove`, `:NbToggleType`, `:NbMoveUp`, `:NbMoveDown`,
-`:NbSplit`, `:NbMerge`, `:NbVars`, `:NbView [expr]`, `:NbKernel`, `:NbConnect [file | host:file]`.
+`:NbSplit`, `:NbMerge`, `:NbVars`, `:NbView [expr]`, `:NbKernel`, `:NbConnect [file | host:file]`,
+`:NbExport [format]`, `:NbImages [braille | kitty]`.
 
 Statusline: `require("folio").status()` returns something like `python3 ● idle`.
 
@@ -444,9 +485,10 @@ python3 -m venv .venv && .venv/bin/pip install jupyter_client ipykernel matplotl
 FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/run.lua       # editing notebooks
 FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/features.lua  # data science features
 nvim --headless -u NONE -l tests/markdown.lua                                # markdown + LaTeX
+FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/output.lua    # images, export, strip
 ```
 
-All five run in CI on every push (Neovim stable and nightly).
+All six run in CI on every push (Neovim stable and nightly).
 
 `tests/fixtures/sine.c` is the C braille plotter the Python port came from. The test
 checks that the port draws byte-for-byte the same sine wave.
@@ -467,6 +509,7 @@ Screenshots are generated with `scripts/screenshots.sh` (needs tmux and
 - [x] Live outputs, tqdm, array summaries, cell timing
 - [x] Cell ops: move up/down, split, merge
 - [x] Rendered markdown and LaTeX math (cells and outputs)
-- [ ] Real images via image.nvim / snacks.image (kitty / iTerm2 / sixel), braille as fallback
 - [ ] Jupyter Server / JupyterHub kernels (REST + websocket, with a token)
-- [ ] Export (nbconvert to HTML / PDF / .py) and "strip outputs on save"
+- [x] Real images in kitty / Ghostty (unicode placeholders, works in tmux), braille everywhere else
+- [x] Export (`:NbExport` html / pdf / py / ...) and strip outputs on save
+- [ ] Real images in iTerm2 / sixel terminals
