@@ -10,7 +10,7 @@
 </div>
 
 <p align="center">
-  Jupyter notebooks inside Neovim, with a notebook-like UI.
+  Jupyter notebooks inside Neovim, built for data science and ML.
 </p>
 
 <p align="center">
@@ -18,11 +18,13 @@
   <img alt="Lua" src="https://img.shields.io/badge/Lua-2C2D72?logo=lua&logoColor=white">
   <img alt="Jupyter" src="https://img.shields.io/badge/Jupyter-kernels-F37626?logo=jupyter&logoColor=white">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="https://github.com/GeorgeKiritsis/folio.nvim/actions/workflows/test.yml"><img alt="tests" src="https://github.com/GeorgeKiritsis/folio.nvim/actions/workflows/test.yml/badge.svg"></a>
 </p>
 
 <p align="center">
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
+  <a href="#data-science">Data science</a> ·
   <a href="#examples">Examples</a> ·
   <a href="#install-lazynvim">Install</a> ·
   <a href="#keys">Keys</a> ·
@@ -52,8 +54,16 @@
   cell type buttons, plus a kernel menu.
 - **Plots in any terminal.** matplotlib figures are drawn in braille right under their
   cell, also over ssh and inside tmux.
-- **Real tables.** pandas DataFrames and Series as aligned, box-drawn tables, cut to
-  the first and last rows and columns when they're big.
+- **Real tables.** pandas / polars frames as aligned, box-drawn tables, cut to the first
+  and last rows and columns when they're big.
+- **Completion and docs from the kernel.** `df.` offers the frame's real columns (in
+  nvim-cmp), and `K` shows the kernel's help for live objects.
+- **Variable explorer and data viewer.** Every variable with its type, shape and size;
+  open a DataFrame or array full screen, then sort, filter and `describe()` it.
+- **Made for training loops.** Live-updating plots, tqdm progress bars, array/tensor
+  summaries (shape, dtype, device, min/max/mean) and the run time of every cell.
+- **Any kernel.** Pick a kernelspec, conda env or venv per notebook, or attach to a
+  kernel that's already running, locally or on a GPU box over ssh.
 
 ## Screenshots
 
@@ -81,6 +91,81 @@ Two cell styles, `style = "box"` (default) and `style = "bar"`:
   </tr>
 </table>
 
+## Data science
+
+### Completion and help from the kernel
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/feature-completion.png" alt="completion of a DataFrame's attributes from the kernel"></td>
+    <td width="50%"><img src="docs/screenshots/feature-hover.png" alt="the kernel's help for a DataFrame in a floating window"></td>
+  </tr>
+  <tr>
+    <td align="center">Completions come from the running kernel</td>
+    <td align="center"><code>K</code>: the kernel's help for the live object</td>
+  </tr>
+</table>
+
+The language server only sees source code; the kernel knows what `df` actually is. folio
+asks the kernel (Jupyter's `complete_request` / `inspect_request`) and shows the answers in
+**nvim-cmp** as the `folio` source, listed before your other sources (or through
+`'omnifunc'`, `<C-x><C-o>`, without cmp). `K` shows the kernel's help and falls back to LSP
+hover when the kernel has nothing to say. While a cell runs, the kernel can't answer, so
+completion quietly waits for it.
+
+### Variable explorer and data viewer
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/feature-vars.png" alt="the variables panel next to the notebook"></td>
+    <td width="50%"><img src="docs/screenshots/feature-viewer.png" alt="a DataFrame in the viewer, sorted and filtered"></td>
+  </tr>
+  <tr>
+    <td align="center"><code>:NbVars</code>: every variable, its type, shape and size</td>
+    <td align="center"><code>:NbView tall</code>, sorted by <code>noise</code> ↓, filtered by <code>x > 500</code></td>
+  </tr>
+</table>
+
+- **`:NbVars`** (`<leader>nv`, or `≡ Vars` in the toolbar) opens a side panel with the
+  kernel's variables: name, type, shape, dtype, memory and value. Modules and functions are
+  left out. It refreshes after every run. `<CR>` opens a frame or array in the viewer, or
+  shows the value of anything else.
+- **`:NbView {expr}`** opens a DataFrame, Series, polars frame, numpy array or torch tensor
+  (any expression, e.g. `:NbView df[df.y > 0]`) in its own tab, as plain text, so `/`, `y`
+  and sideways scrolling just work. The column names stay in the window bar. Rows come
+  from the kernel 200 at a time while you scroll, so even a frame with millions of rows
+  opens without copying it into the editor. In the viewer: `s` sorts by the column under the cursor (↑, ↓, off),
+  `f` filters with a pandas query (`price > 10 and city == "Athens"`), `d` opens
+  `describe()`, `r` reloads and `q` closes.
+
+### Training loops
+
+<p align="center"><img src="docs/screenshots/example-training.png" alt="a loss curve updating while a training loop runs, with a tqdm bar and an array summary" width="80%"></p>
+<p align="center"><sub><a href="examples/training.ipynb"><code>examples/training.ipynb</code></a>: the loss curve redraws in place while the loop runs.</sub></p>
+
+- **Live outputs.** `h = display(fig, display_id=True)` and then `h.update(fig)` redraws
+  the plot in place, and `clear_output(wait=True)` works too, without flicker.
+- **Progress bars.** `tqdm` / `tqdm.auto` draw a colored bar under the cell instead of an
+  ipywidget that a terminal can't show.
+- **Array summaries.** Big numpy arrays and torch tensors show their shape, dtype, device,
+  `requires_grad` and min / max / mean above a short preview.
+- **Cell timing.** Every cell shows how long it took (`In [3] · 1.2s`); a running cell
+  counts up live (`In [*] · 12s`).
+
+### Kernels and environments
+
+- **`:NbKernel`** (`<leader>nP`, or the kernel menu in the toolbar) lists your Jupyter
+  kernels, your **conda envs** and the active venv that have `ipykernel`. Pick one and the
+  notebook restarts on it. Nothing gets installed: an env runs through a temporary
+  kernelspec. The choice is saved in the notebook's metadata, so it reopens with the same env.
+- **`:NbConnect`** attaches the notebook to a kernel that's already running: with no
+  argument, pick one of this machine's kernels (from `jupyter --runtime-dir`); or give a
+  connection file; or **`:NbConnect user@gpu-box:/path/to/kernel-1234.json`** to copy the
+  connection file over `scp` and forward the kernel's ports with `ssh -L`. Outputs, plots,
+  completion and the variable explorer then work on the remote kernel like on a local one.
+  An attached kernel isn't folio's to restart or shut down, so closing the notebook leaves
+  it running. Key-based ssh login is required.
+
 ## Examples
 
 <table>
@@ -107,13 +192,14 @@ Two cell styles, `style = "box"` (default) and `style = "bar"`:
 ## Toolbar
 
 ```
- ▶ Run  ▶▶ Run all  ■ Stop  ↻ Restart  ✕ Clear  + Cell  Code ▾          python3 ● idle
+ ▶ Run  ▶▶ Run all  ■ Stop  ↻ Restart  ✕ Clear  + Cell  ≡ Vars  Code ▾        python3 ● idle
 ```
 
 The window bar of every notebook window. Each button runs the same action as its key,
-`Code ▾` switches the cell type, and clicking the kernel status opens a menu (interrupt,
-restart, restart & run all, clear all outputs, shut down). In narrow windows only the
-icons are shown. Turn it off with `toolbar = false`.
+`≡ Vars` opens the variable explorer, `Code ▾` switches the cell type, and clicking the
+kernel name opens a menu: change kernel / env, connect to a running kernel, interrupt,
+restart, restart & run all, clear all outputs, shut down. In narrow windows only the icons
+are shown. Turn it off with `toolbar = false`.
 
 ## Plots
 
@@ -219,7 +305,10 @@ Everything in [`examples/gallery.ipynb`](examples/gallery.ipynb), as it looks in
 - Neovim ≥ 0.10
 - A Python that has `jupyter_client` and `ipykernel` installed (plus `pillow` and `numpy`
   for raster plots): `pip install jupyter_client ipykernel pillow numpy`
-- Tables need nothing extra; they show up whenever the notebook uses pandas.
+- Tables need nothing extra; they show up whenever the notebook uses pandas or polars.
+- Optional: `nvim-cmp` (completion menu), `tqdm` (progress bars).
+
+Run `:checkhealth folio` to see what folio found.
 
 folio picks the first of these: `python` option → `$VIRTUAL_ENV/bin/python` →
 `g:python3_host_prog` → `python3`.
@@ -246,6 +335,7 @@ require("folio").setup({
   python = nil,           -- python with jupyter_client; default: $VIRTUAL_ENV, g:python3_host_prog, python3
   style = "box",          -- "box": rounded frames like Jupyter, "bar": a bar above each cell
   toolbar = true,         -- clickable buttons in the window bar
+  completion = true,      -- kernel completions in nvim-cmp (or 'omnifunc' without cmp)
   max_output_lines = 30,  -- longer text output is cut (see :NbOutput)
   images = "braille",     -- "braille" | "placeholder" (just [image/png])
   plot = {
@@ -266,7 +356,7 @@ Highlight groups (all `default`, so your colorscheme can override them): `FolioB
 `FolioBorderActive`, `FolioCount`, `FolioRunning`, `FolioLabel`, `FolioOutput`, `FolioOutputBorder`,
 `FolioStderr`, `FolioError`, `FolioMuted`, `FolioMarkdown`, `FolioMarkdownHeading`,
 `FolioKernelIdle`, `FolioKernelBusy`, `FolioKernelDead`, `FolioPlot`, `FolioTableHeader`,
-`FolioToolbar`, `FolioToolbarButton`.
+`FolioToolbar`, `FolioToolbarButton`, `FolioProgress`.
 
 ## Keys
 
@@ -282,15 +372,22 @@ Buffer-local, configurable via `opts.keymaps`.
 | `<leader>no` | full output in a split |
 | `<leader>nj` / `<leader>nk` | new cell below / above |
 | `<leader>nm` | toggle markdown ↔ code |
+| `<leader>nb` | run this cell and every cell below |
+| `<leader>nK` / `<leader>nJ` | move cell up / down (outputs move with it) |
+| `<leader>ns` / `<leader>nM` | split the cell at the cursor / merge with the next one |
+| `K` | the kernel's help for the name under the cursor (else LSP hover) |
+| `<leader>nv` | variable explorer |
+| `<leader>nP` | pick kernel / conda env / venv |
 | `]c` / `[c` | next / previous cell (accepts a count) |
 | `ic` / `ac` | cell text objects: `yac`, `dac`, `vic`, `=ic`… |
 
 `<S-CR>` and `<C-CR>` need a terminal that reports them (kitty, WezTerm, Ghostty,
 iTerm2 with CSI u). The `<leader>` variants work everywhere.
 
-Commands: `:NbRun`, `:NbRunNext`, `:NbRunAll`, `:NbRunAbove`, `:NbInterrupt`,
-`:NbRestart`, `:NbRestartRunAll`, `:NbShutdown`, `:NbClear`, `:NbClearAll`, `:NbOutput`,
-`:NbNewBelow`, `:NbNewAbove`, `:NbToggleType`.
+Commands: `:NbRun`, `:NbRunNext`, `:NbRunAll`, `:NbRunAbove`, `:NbRunBelow`,
+`:NbInterrupt`, `:NbRestart`, `:NbRestartRunAll`, `:NbShutdown`, `:NbClear`, `:NbClearAll`,
+`:NbOutput`, `:NbNewBelow`, `:NbNewAbove`, `:NbToggleType`, `:NbMoveUp`, `:NbMoveDown`,
+`:NbSplit`, `:NbMerge`, `:NbVars`, `:NbView [expr]`, `:NbKernel`, `:NbConnect [file | host:file]`.
 
 Statusline: `require("folio").status()` returns something like `python3 ● idle`.
 
@@ -300,10 +397,14 @@ there. Use `<C-e>` to scroll them into view, or `:NbOutput`.
 ## Tests
 
 ```sh
-python3 -m venv .venv && .venv/bin/pip install jupyter_client ipykernel matplotlib pandas
-.venv/bin/python tests/test_braille.py
-FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/run.lua
+python3 -m venv .venv && .venv/bin/pip install jupyter_client ipykernel matplotlib pandas pillow numpy tqdm polars
+.venv/bin/python tests/test_braille.py      # braille plots, tables
+.venv/bin/python tests/test_sidecar.py      # the kernel bridge, over its JSON protocol
+FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/run.lua       # editing notebooks
+FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/features.lua  # data science features
 ```
+
+All four run in CI on every push (Neovim stable and nightly).
 
 `tests/fixtures/sine.c` is the C braille plotter the Python port came from. The test
 checks that the port draws byte-for-byte the same sine wave.
@@ -318,8 +419,12 @@ Screenshots are generated with `scripts/screenshots.sh` (needs tmux and
 ## Roadmap
 
 - [x] Braille plots (vector for matplotlib, raster for everything else)
-- [ ] Real images via image.nvim / snacks.image (kitty / iTerm2 / sixel)
-- [ ] Rendered markdown (render-markdown.nvim integration)
-- [ ] Completion and hover from the kernel
-- [ ] Kernel picker (`:NbKernel`)
-- [ ] Cell-level ops: move cell up/down, merge/split
+- [x] Completion and hover from the kernel
+- [x] Variable explorer and data viewer
+- [x] Kernel / conda env picker, attach to running kernels (also over ssh)
+- [x] Live outputs, tqdm, array summaries, cell timing
+- [x] Cell ops: move up/down, split, merge
+- [ ] Real images via image.nvim / snacks.image (kitty / iTerm2 / sixel), braille as fallback
+- [ ] Rendered markdown and LaTeX (render-markdown.nvim integration)
+- [ ] Jupyter Server / JupyterHub kernels (REST + websocket, with a token)
+- [ ] Export (nbconvert to HTML / PDF / .py) and "strip outputs on save"

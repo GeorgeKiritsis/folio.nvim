@@ -169,12 +169,12 @@ function M.toggle(nbuf)
   vim.cmd("botright vsplit")
   p.win = api.nvim_get_current_win()
   api.nvim_win_set_buf(p.win, p.buf)
-  api.nvim_win_set_width(p.win, math.min(80, math.floor(vim.o.columns * 0.4)))
+  api.nvim_win_set_width(p.win, math.max(50, math.min(80, math.floor(vim.o.columns * 0.4))))
   for opt, val in pairs({ wrap = false, number = false, relativenumber = false, signcolumn = "no",
     winfixwidth = true, cursorline = true, list = false, foldcolumn = "0", spell = false }) do
     vim.wo[p.win][0][opt] = val
   end
-  vim.wo[p.win][0].winbar = "%#FolioToolbar# variables  %#FolioMuted#<CR> open · r refresh · q close"
+  vim.wo[p.win][0].winbar = "%#FolioToolbar# variables %#FolioMuted#%=<CR> open · r · q "
   api.nvim_set_current_win(from)
   M.refresh(nbuf)
 end

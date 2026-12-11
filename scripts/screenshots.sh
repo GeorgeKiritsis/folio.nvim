@@ -23,11 +23,11 @@ trap cleanup EXIT
 
 mkdir -p "$OUT"
 
-session() { # session STYLE HEIGHT [NOTEBOOK] [EXTRA_OPTS]: (re)start nvim on a fresh copy of a notebook
-  local nb=${3:-demo} extra=${4:-}
+session() { # session STYLE HEIGHT [NOTEBOOK] [EXTRA_OPTS] [WIDTH]: (re)start nvim on a fresh notebook copy
+  local nb=${3:-demo} extra=${4:-} width=${5:-$W}
   "${TMUX_CMD[@]}" kill-server 2>/dev/null || true
   cp "$ROOT/examples/$nb.ipynb" "$TMP/$nb.ipynb"
-  "${TMUX_CMD[@]}" new-session -d -s shot -x "$W" -y "$2" \
+  "${TMUX_CMD[@]}" new-session -d -s shot -x "$width" -y "$2" \
     "nvim -u NONE -i NONE --cmd 'set rtp^=$ROOT' \
       --cmd 'set termguicolors noswapfile laststatus=0 noruler noshowcmd shortmess+=F' \
       --cmd \"lua require('folio').setup({ python = '$PY', style = '$1', $extra })\" \
@@ -46,10 +46,12 @@ wait_for() { # wait until the screen shows $1
   return 1
 }
 
-shot() { # shot NAME: freeze the current screen into docs/screenshots/NAME.png
+shot() { # shot NAME [raw]: freeze the current screen into docs/screenshots/NAME.png
   sleep 0.5
-  keys ':nohlsearch | echo ""' Enter
-  sleep 0.3
+  if [ "${2:-}" != raw ]; then # raw: leave the mode alone (e.g. a completion menu is open)
+    keys ':nohlsearch | echo ""' Enter
+    sleep 0.3
+  fi
   # tmux only emits a color when it changes, so it carries over line breaks;
   # freeze resets at each line, so repeat the active SGR state at every line start
   "${TMUX_CMD[@]}" capture-pane -t shot -e -p | python3 -c '
@@ -87,15 +89,15 @@ run_all() { # run_all LAST_HEADER LAST_OUTPUT: run everything, wait for the last
 }
 
 # hero and examples: one cell and its plot, nothing below
-single() { # single NOTEBOOK TITLE SHOT
+single() { # single NOTEBOOK WAIT_FOR SHOT
   session box 60 "$1" "plot = { width = 96, max_height = 30 }"
   keys ':NbRunAll' Enter
-  wait_for "$2⠀"
+  wait_for "$2"
   keys 'gg' && shot "$3"
 }
-single subplots "damped waves" hero-subplots
-single lorenz "Lorenz attractor" example-lorenz
-single histogram "two populations" example-histogram
+single subplots "damped waves⠀" hero-subplots
+single lorenz "Lorenz attractor⠀" example-lorenz
+single histogram "two populations⠀" example-histogram
 
 session box "$H"
 run_all "In \[6\]" "ZeroDivisionError: division by zero"
@@ -131,3 +133,37 @@ table-tall|# tall table
 table-wide|# wide table
 table-big|# big in both
 SHOTS
+
+# data science features, in a wider window so side panels have room
+session box "$H" gallery "" 140
+run_all "In \[17\]" "quantile"
+keys 'gg' '/^tall$' Enter 'o' 'tall.' C-x C-o
+sleep 2.5
+shot feature-completion raw
+keys C-e Escape 'u'
+keys 'gg' '/^tall$' Enter
+keys 'K'
+sleep 2
+shot feature-hover
+keys 'j' # moving the cursor closes the hover window
+keys ':NbVars' Enter
+wait_for "variables"
+sleep 1.5
+keys 'gg'
+shot feature-vars
+keys ':NbVars' Enter
+keys ':NbView tall' Enter
+wait_for "1000 × 3"
+keys '0' '40l' 's' # sort by the column under the cursor (noise) ...
+wait_for "noise ↑"
+keys 's' # ... descending
+wait_for "noise ↓"
+keys 'f'
+sleep 0.5
+keys 'x > 500' Enter # pandas query
+wait_for "filter: x > 500"
+keys 'gg'
+shot feature-viewer
+keys 'q'
+
+single training "120/120" example-training
