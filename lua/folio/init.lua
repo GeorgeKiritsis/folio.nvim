@@ -384,6 +384,9 @@ local function run_cell(buf, cell)
   local bst = M.buffers[buf]
   bst.closing = false
   local code = table.concat(content(buf, cell), "\n")
+  if vim.trim(code) == "" then
+    return -- like Jupyter: an empty cell doesn't run
+  end
   if not cell.key then
     return vim.notify("folio: add a `# %%` header above this code to run it", vim.log.levels.WARN)
   end

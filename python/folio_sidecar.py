@@ -201,6 +201,8 @@ class Bridge:
         if self.display and self.language == "python":
             msg_id = kc.execute(self._install_code(), silent=True, store_history=False, allow_stdin=False)
             self._reply(kc, msg_id, 30)
+        # the first completion loads jedi (a second or two); do it now, not on the user's first "."
+        self._reply(kc, kc.complete("import o", 8), 15)
         self._status("idle")
 
     # -- execution ----------------------------------------------------------
