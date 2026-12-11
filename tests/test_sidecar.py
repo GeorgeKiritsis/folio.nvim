@@ -17,9 +17,9 @@ DISPLAY = {"plot": {"width": 60, "max_height": 16}, "table": {"max_rows": 10, "m
 
 
 class Sidecar:
-    def __init__(self):
+    def __init__(self, env=None):
         self.proc = subprocess.Popen([sys.executable, "-u", SIDECAR], stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE, text=True)
+                                     stdout=subprocess.PIPE, text=True, env=env)
         self.events = queue.Queue()
         self.n = 0
         threading.Thread(target=self._read, daemon=True).start()
@@ -153,7 +153,21 @@ def test_all():
         finally:
             other.close()
 
-        # the first sidecar still works after the other detached
+        # ...and "over ssh": tests/fake_ssh stands in for scp + ssh -L (real port forwarding,
+        # through a local relay), so everything but the ssh binary itself is exercised
+        fake = os.path.join(ROOT, "tests", "fake_ssh")
+        remote = Sidecar(env=dict(os.environ, PATH=fake + os.pathsep + os.environ["PATH"]))
+        try:
+            remote.send(op="attach", connection_file=cf, ssh="gpu-box", display=DISPLAY)
+            remote.wait(lambda e: e.get("type") == "status" and e.get("state") == "idle")
+            outs, _, _ = remote.run("print(name, 'via ssh')")
+            assert outs[0]["output"]["text"] == "folio via ssh\n", outs
+            r = remote.ask("complete", code="na", cursor_pos=2)
+            assert "name" in r["matches"], r
+        finally:
+            remote.close()
+
+        # the first sidecar still works after the others detached
         outs, _, _ = sc.run("print(1 + 1)")
         assert outs[0]["output"]["text"] == "2\n"
 

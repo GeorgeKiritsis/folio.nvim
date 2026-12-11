@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""Stand-in for scp in tests: `scp [opts] host:/path local` copies /path locally."""
+import shutil
+import sys
+
+args = [a for a in sys.argv[1:] if not a.startswith("-") and a != "BatchMode=yes"]
+src, dst = args[-2], args[-1]
+shutil.copy(src.split(":", 1)[1], dst)

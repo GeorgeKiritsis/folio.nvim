@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Stand-in for `ssh -N -L lport:host:rport ... host` in tests: forwards the ports locally."""
+import socket
+import sys
+import threading
+
+
+def pipe(a, b):
+    try:
+        while True:
+            data = a.recv(65536)
+            if not data:
+                break
+            b.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for s in (a, b):
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+def forward(lhost, lport, rhost, rport):
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((lhost, lport))
+    srv.listen()
+    while True:
+        conn, _ = srv.accept()
+        up = socket.create_connection((rhost, rport))
+        threading.Thread(target=pipe, args=(conn, up), daemon=True).start()
+        threading.Thread(target=pipe, args=(up, conn), daemon=True).start()
+
+
+argv = sys.argv[1:]
+for i, a in enumerate(argv):
+    if a == "-L":
+        lhost, lport, rhost, rport = argv[i + 1].split(":")
+        threading.Thread(target=forward, args=(lhost, int(lport), rhost, int(rport)), daemon=True).start()
+threading.Event().wait()
