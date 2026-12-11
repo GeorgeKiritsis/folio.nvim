@@ -25,6 +25,7 @@
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#data-science">Data science</a> ·
+  <a href="#markdown-and-math">Markdown and math</a> ·
   <a href="#examples">Examples</a> ·
   <a href="#install-lazynvim">Install</a> ·
   <a href="#keys">Keys</a> ·
@@ -54,6 +55,8 @@
   cell type buttons, plus a kernel menu.
 - **Plots in any terminal.** matplotlib figures are drawn in braille right under their
   cell, also over ssh and inside tmux.
+- **Rendered markdown and LaTeX.** Headings, lists, tables and code blocks, with math
+  laid out in 2D (fractions, sums, matrices), in cells and in outputs (sympy, `Math`).
 - **Real tables.** pandas / polars frames as aligned, box-drawn tables, cut to the first
   and last rows and columns when they're big.
 - **Completion and docs from the kernel.** `df.` offers the frame's real columns (in
@@ -140,7 +143,7 @@ completion quietly waits for it.
 
 ### Training loops
 
-<p align="center"><img src="docs/screenshots/example-training.png" alt="a loss curve updating while a training loop runs, with a tqdm bar and an array summary" width="80%"></p>
+<p align="center"><img src="docs/screenshots/example-training.gif" alt="a loss curve updating while a training loop runs, with a tqdm bar and an array summary" width="80%"></p>
 <p align="center"><sub><a href="examples/training.ipynb"><code>examples/training.ipynb</code></a>: the loss curve redraws in place while the loop runs.</sub></p>
 
 - **Live outputs.** `h = display(fig, display_id=True)` and then `h.update(fig)` redraws
@@ -165,6 +168,40 @@ completion quietly waits for it.
   completion and the variable explorer then work on the remote kernel like on a local one.
   An attached kernel isn't folio's to restart or shut down, so closing the notebook leaves
   it running. Key-based ssh login is required.
+
+## Markdown and math
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/feature-markdown.png" alt="markdown cells with headings, lists, a table and equations, rendered"></td>
+    <td width="50%"><img src="docs/screenshots/feature-latex-output.png" alt="sympy results and a markdown table as cell outputs"></td>
+  </tr>
+  <tr>
+    <td align="center">Markdown cells, rendered while you're elsewhere</td>
+    <td align="center">sympy, <code>Math()</code> and <code>Markdown()</code> outputs</td>
+  </tr>
+</table>
+
+Like in Jupyter, a markdown cell shows its source while the cursor is in it and turns
+into formatted text when you leave it: headings, **bold** / *italic* / `code`, links,
+lists and task lists, quotes, rules, tables (box-drawn, with alignment) and fenced code
+blocks (colored with treesitter).
+
+Math is drawn with unicode, no LaTeX install needed:
+
+- **Inline** `$...$` stays on its line: `$\hat{y} = \sigma(W^T x + b)$` reads
+  `ŷ = σ(Wᵀx + b)`, `$\frac{1}{n}$` reads `¹⁄ₙ`.
+- **Display** `$$...$$` (and bare `\begin{align}`...) is laid out in 2D, centered:
+  stacked fractions, roots, `\sum` / `\prod` / `\lim` with limits above and below,
+  integrals, `\left( \right)` that grow with their content, `pmatrix` / `bmatrix` /
+  `cases` / `aligned`, accents, `\mathbb`, `\text` and ~200 symbols.
+- **Outputs** `text/markdown` and `text/latex` render the same way, so `sympy` results,
+  `IPython.display.Math` / `Latex` / `Markdown` look like they do in Jupyter. A formula
+  with a command folio doesn't know falls back to the plain text output.
+
+Try [`examples/math.ipynb`](examples/math.ipynb). Math looks best with a font that has
+the math symbols (Iosevka, JuliaMono, DejaVu Sans Mono); `markdown = false` turns all of
+this off.
 
 ## Examples
 
@@ -336,6 +373,7 @@ require("folio").setup({
   style = "box",          -- "box": rounded frames like Jupyter, "bar": a bar above each cell
   toolbar = true,         -- clickable buttons in the window bar
   completion = true,      -- kernel completions in nvim-cmp (or 'omnifunc' without cmp)
+  markdown = true,        -- render markdown cells, LaTeX math and markdown / latex outputs
   max_output_lines = 30,  -- longer text output is cut (see :NbOutput)
   images = "braille",     -- "braille" | "placeholder" (just [image/png])
   plot = {
@@ -356,7 +394,10 @@ Highlight groups (all `default`, so your colorscheme can override them): `FolioB
 `FolioBorderActive`, `FolioCount`, `FolioRunning`, `FolioLabel`, `FolioOutput`, `FolioOutputBorder`,
 `FolioStderr`, `FolioError`, `FolioMuted`, `FolioMarkdown`, `FolioMarkdownHeading`,
 `FolioKernelIdle`, `FolioKernelBusy`, `FolioKernelDead`, `FolioPlot`, `FolioTableHeader`,
-`FolioToolbar`, `FolioToolbarButton`, `FolioProgress`.
+`FolioToolbar`, `FolioToolbarButton`, `FolioProgress`, and for rendered markdown
+`FolioMarkdownH1`…`H6`, `FolioMarkdownBold`, `FolioMarkdownItalic`, `FolioMarkdownCode`,
+`FolioMarkdownLink`, `FolioMarkdownQuote`, `FolioMarkdownBullet`, `FolioMarkdownMath`,
+`FolioMarkdownRule`.
 
 ## Keys
 
@@ -402,9 +443,10 @@ python3 -m venv .venv && .venv/bin/pip install jupyter_client ipykernel matplotl
 .venv/bin/python tests/test_sidecar.py      # the kernel bridge, over its JSON protocol
 FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/run.lua       # editing notebooks
 FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/features.lua  # data science features
+nvim --headless -u NONE -l tests/markdown.lua                                # markdown + LaTeX
 ```
 
-All four run in CI on every push (Neovim stable and nightly).
+All five run in CI on every push (Neovim stable and nightly).
 
 `tests/fixtures/sine.c` is the C braille plotter the Python port came from. The test
 checks that the port draws byte-for-byte the same sine wave.
@@ -424,7 +466,7 @@ Screenshots are generated with `scripts/screenshots.sh` (needs tmux and
 - [x] Kernel / conda env picker, attach to running kernels (also over ssh)
 - [x] Live outputs, tqdm, array summaries, cell timing
 - [x] Cell ops: move up/down, split, merge
+- [x] Rendered markdown and LaTeX math (cells and outputs)
 - [ ] Real images via image.nvim / snacks.image (kitty / iTerm2 / sixel), braille as fallback
-- [ ] Rendered markdown and LaTeX (render-markdown.nvim integration)
 - [ ] Jupyter Server / JupyterHub kernels (REST + websocket, with a token)
 - [ ] Export (nbconvert to HTML / PDF / .py) and "strip outputs on save"

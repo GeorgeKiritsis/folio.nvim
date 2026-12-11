@@ -16,8 +16,9 @@ CONTENTS                                                      *folio-contents*
   8. Completion and help ..................................... |folio-completion|
   9. Variables and the data viewer ........................... |folio-data|
  10. Kernels ................................................. |folio-kernels|
- 11. Configuration ........................................... |folio-config|
- 12. Highlights .............................................. |folio-highlights|
+ 11. Markdown and math ....................................... |folio-markdown|
+ 12. Configuration ........................................... |folio-config|
+ 13. Highlights .............................................. |folio-highlights|
 
 ==============================================================================
 1. INTRODUCTION                                                  *folio-intro*
@@ -191,13 +192,38 @@ The ssh form needs key-based login. folio doesn't restart or shut down an
 attached kernel; closing the notebook leaves it running.
 
 ==============================================================================
-11. CONFIGURATION                                               *folio-config*
+11. MARKDOWN AND MATH                                         *folio-markdown*
+
+A markdown cell shows its source while the cursor is in it, and is rendered
+when the cursor leaves: headings, bold / italic / code / strikethrough, links,
+lists and task lists, quotes, rules, tables and fenced code blocks (colored
+with treesitter when the parser for the language is installed).
+
+LaTeX math is drawn with unicode characters:
+  `$...$`         inline, on one line: `x_{i+1}` is `xᵢ₊₁`, `\frac{1}{n}` is `¹⁄ₙ`
+  `$$...$$`       display: 2D layout, centered (fractions, roots, sums and
+                limits with bounds, `\left( \right)`, matrices, `cases`,
+                `aligned`)
+  `\begin{..}`    a bare environment on its own lines, like display math
+
+`text/markdown` and `text/latex` outputs (sympy, `IPython.display.Markdown`,
+`Math`, `Latex`) render the same way; a formula with an unknown command falls
+back to `text/plain`. A dollar sign followed by a space or a digit ("costs $5")
+is not math. `markdown = false` turns all of this off.
+
+The rendered text covers the source text. Neovim before 0.11 still counts
+hidden text when wrapping lines, so a source line longer than the window can
+leave a blank line under it.
+
+==============================================================================
+12. CONFIGURATION                                               *folio-config*
 >lua
   require("folio").setup({
     python = nil,
     style = "box",            -- or "bar"
     toolbar = true,
     completion = true,
+    markdown = true,
     max_output_lines = 30,
     images = "braille",       -- or "placeholder"
     plot = { width = 80, max_height = 24, mode = "auto" },  -- mode: "raster"
@@ -208,12 +234,16 @@ attached kernel; closing the notebook leaves it running.
 `require("folio").status()` returns e.g. `python3 ● idle` for a statusline.
 
 ==============================================================================
-12. HIGHLIGHTS                                              *folio-highlights*
+13. HIGHLIGHTS                                              *folio-highlights*
 
 All defined with `default`, so colorschemes can override them:
 FolioBorder FolioBorderActive FolioCount FolioRunning FolioLabel FolioOutput
 FolioOutputBorder FolioStderr FolioError FolioMuted FolioMarkdown
 FolioMarkdownHeading FolioKernelIdle FolioKernelBusy FolioKernelDead
 FolioPlot FolioTableHeader FolioToolbar FolioToolbarButton FolioProgress
+FolioMarkdownH1 .. FolioMarkdownH6 FolioMarkdownBold FolioMarkdownItalic
+FolioMarkdownBoldItalic FolioMarkdownStrike FolioMarkdownCode FolioMarkdownLink
+FolioMarkdownQuote FolioMarkdownBullet FolioMarkdownMath FolioMarkdownRule
+FolioMarkdownCodeBlock
 
  vim:tw=78:ts=8:ft=help:norl:
