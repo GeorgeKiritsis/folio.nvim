@@ -25,9 +25,6 @@ local KERNEL_MENU = {
   { "Shut down kernel", "shutdown" },
 }
 
--- The width a full toolbar needs; narrower windows get icons only.
-local FULL_WIDTH = 88
-
 local function button(id, text, hl)
   return ("%%%d@v:lua.FolioToolbarClick@%%#%s# %s %%X%%#FolioToolbar# "):format(id, hl or "FolioToolbarButton", text)
 end
@@ -41,20 +38,31 @@ function M.render()
   if not bst then
     return ""
   end
-  local compact = api.nvim_win_get_width(win) < FULL_WIDTH
+  local cell_type = bst.active_type == "markdown" and "Markdown" or "Code"
+  local state = bst.kernel and bst.kernel.state or "stopped"
+  local label = bst.kernel and bst.kernel:label() or bst.kernel_name
+
+  -- when it doesn't fit, the kernel name goes first, then the button labels
+  local full = 1 + #"Markdown ▾" + 3 + vim.fn.strdisplaywidth(" ● " .. state) + 1
+  for _, b in ipairs(BUTTONS) do
+    full = full + vim.fn.strdisplaywidth(b.icon .. " " .. b.label) + 3
+  end
+  local width = api.nvim_win_get_width(win)
+  local compact = width < full
+  if compact or width < full + vim.fn.strdisplaywidth(label) then
+    label = ""
+  end
 
   local parts = { "%#FolioToolbar# " }
   for _, b in ipairs(BUTTONS) do
     parts[#parts + 1] = button(b.id, compact and b.icon or (b.icon .. " " .. b.label))
   end
-  local cell_type = bst.active_type == "markdown" and "Markdown" or "Code"
   parts[#parts + 1] = button(TYPE_BUTTON, (compact and cell_type:sub(1, 2) or cell_type) .. " ▾")
 
-  local state = bst.kernel and bst.kernel.state or "stopped"
   parts[#parts + 1] = "%="
   parts[#parts + 1] = ("%%%d@v:lua.FolioToolbarClick@%%#FolioMuted#%s %%#%s#● %s %%X"):format(
     KERNEL_BUTTON,
-    compact and "" or (bst.kernel and bst.kernel:label() or bst.kernel_name),
+    label,
     require("folio.ui").kernel_hl(state),
     state
   )
