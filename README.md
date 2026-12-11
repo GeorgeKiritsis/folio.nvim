@@ -174,16 +174,11 @@ completion quietly waits for it.
 
 ## Markdown and math
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/feature-markdown.png" alt="markdown cells with headings, lists, a table and equations, rendered"></td>
-    <td width="50%"><img src="docs/screenshots/feature-latex-output.png" alt="sympy results and a markdown table as cell outputs"></td>
-  </tr>
-  <tr>
-    <td align="center">Markdown cells, rendered while you're elsewhere</td>
-    <td align="center">sympy, <code>Math()</code> and <code>Markdown()</code> outputs</td>
-  </tr>
-</table>
+<p align="center"><img src="docs/screenshots/feature-markdown.png" alt="markdown cells with headings, lists, a table and equations, rendered" width="80%"></p>
+<p align="center"><sub>Markdown cells, rendered while you're elsewhere</sub></p>
+
+<p align="center"><img src="docs/screenshots/feature-latex-output.png" alt="sympy results and a markdown table as cell outputs" width="80%"></p>
+<p align="center"><sub>sympy, <code>Math()</code> and <code>Markdown()</code> outputs</sub></p>
 
 Like in Jupyter, a markdown cell shows its source while the cursor is in it and turns
 into formatted text when you leave it: headings, **bold** / *italic* / `code`, links,
