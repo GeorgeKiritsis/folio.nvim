@@ -249,10 +249,7 @@ vim.ui.select = function(items, _, on_choice)
   picked = true
   local pick
   for _, it in ipairs(items) do
-    if it.python == vim.NIL then
-      it.python = nil
-    end
-    pick = pick or (it.kernel == "python3" and not it.python and it)
+    pick = pick or (it.kernel == "python3" and it.python == nil and it)
   end
   on_choice(pick or items[1])
 end
@@ -270,6 +267,8 @@ folio.actions.run()
 wait_idle(buf)
 st = cell_state(buf, "df.al")
 check("switched kernel is fresh", st.outputs[1] and st.outputs[1].ename == "NameError", st.outputs)
+local meta = folio.buffers[buf].nb.metadata
+check("a kernelspec choice leaves no env in the metadata", meta.folio == nil and meta.kernelspec.name == "python3", meta)
 
 folio.buffers[buf].kernel:shutdown(3000)
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILED"))

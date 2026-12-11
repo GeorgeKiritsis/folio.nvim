@@ -669,6 +669,11 @@ function A.pick_kernel()
     if r.error or not r.kernels or #r.kernels == 0 then
       return vim.notify("folio: no kernels found " .. (r.error or ""), vim.log.levels.WARN)
     end
+    for _, item in ipairs(r.kernels) do
+      if item.python == vim.NIL then -- JSON null: a kernelspec, not an env
+        item.python = nil
+      end
+    end
     vim.ui.select(r.kernels, {
       prompt = "Kernel for this notebook",
       format_item = function(item)
@@ -945,7 +950,7 @@ function M.open(buf, path)
     pending = old and old.pending or {},
     kernel = old and old.kernel,
     kernel_name = (meta.kernelspec or {}).name or "python3",
-    kernel_python = type(meta.folio) == "table" and meta.folio.python or nil,
+    kernel_python = type(meta.folio) == "table" and type(meta.folio.python) == "string" and meta.folio.python or nil,
     displays = old and old.displays or {},
     with_id = (doc.nbformat_minor or 0) >= 5,
   }
