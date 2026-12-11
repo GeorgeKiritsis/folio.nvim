@@ -270,6 +270,9 @@ image.nvim or other plugin is required. Terminals without the protocol (iTerm2, 
 ones, plain ssh) keep the braille plots. `:checkhealth folio` tells you what works where
 you are.
 
+![the same subplots notebook twice: drawn in braille on the left, as the real PNG in kitty on the right](docs/screenshots/images-braille-kitty.png)
+<p align="center"><sub>The same cell with <code>images = "braille"</code> (left) and <code>images = "kitty"</code> (right).</sub></p>
+
 ## Export
 
 `:NbExport {format}` writes the notebook next to the `.ipynb`, as it is in the buffer
@@ -489,7 +492,9 @@ All six run in CI on every push (Neovim stable and nightly).
 checks that the port draws byte-for-byte the same sine wave.
 
 Screenshots are generated with `scripts/screenshots.sh` (needs tmux and
-[freeze](https://github.com/charmbracelet/freeze)).
+[freeze](https://github.com/charmbracelet/freeze)). The braille / kitty comparison comes
+from `scripts/images-shot.sh`; freeze only draws text, so the script puts the real PNG
+into the cells where kitty would draw it.
 
 ## License
 
