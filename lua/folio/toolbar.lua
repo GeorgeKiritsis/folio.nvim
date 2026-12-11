@@ -11,10 +11,13 @@ local BUTTONS = {
   { id = 4, icon = "↻", label = "Restart", action = "restart" },
   { id = 5, icon = "✕", label = "Clear", action = "clear" },
   { id = 6, icon = "+", label = "Cell", action = "new_below" },
+  { id = 9, icon = "≡", label = "Vars", action = "variables" },
 }
 local TYPE_BUTTON, KERNEL_BUTTON = 7, 8
 
 local KERNEL_MENU = {
+  { "Change kernel / env…", "pick_kernel" },
+  { "Connect to a running kernel…", "connect" },
   { "Interrupt", "interrupt" },
   { "Restart", "restart" },
   { "Restart & run all", "restart_run_all" },
@@ -23,7 +26,7 @@ local KERNEL_MENU = {
 }
 
 -- The width a full toolbar needs; narrower windows get icons only.
-local FULL_WIDTH = 78
+local FULL_WIDTH = 88
 
 local function button(id, text, hl)
   return ("%%%d@v:lua.FolioToolbarClick@%%#%s# %s %%X%%#FolioToolbar# "):format(id, hl or "FolioToolbarButton", text)
@@ -51,7 +54,7 @@ function M.render()
   parts[#parts + 1] = "%="
   parts[#parts + 1] = ("%%%d@v:lua.FolioToolbarClick@%%#FolioMuted#%s %%#%s#● %s %%X"):format(
     KERNEL_BUTTON,
-    compact and "" or bst.kernel_name,
+    compact and "" or (bst.kernel and bst.kernel:label() or bst.kernel_name),
     require("folio.ui").kernel_hl(state),
     state
   )

@@ -24,6 +24,7 @@ local LINKS = {
   FolioKernelDead = "DiagnosticError",
   FolioPlot = "Normal",
   FolioToolbar = "WinBar",
+  FolioProgress = "DiagnosticInfo",
   FolioToolbarButton = "TabLine",
 }
 
@@ -62,6 +63,7 @@ end
 local RASTER = { "image/png", "image/jpeg" }
 M.VECTOR = "text/x-folio-braille" -- added by python/folio_kernel.py for matplotlib figures
 M.TABLE = "text/x-folio-table" -- added by python/folio_kernel.py for pandas objects
+M.ARRAY = "text/x-folio-array" -- added by python/folio_kernel.py for big arrays / tensors
 
 local decoded_tables = setmetatable({}, { __mode = "k" })
 
@@ -219,6 +221,12 @@ local function data_lines(data, opts)
       return { { table = t } }
     end
   end
+  if data[M.ARRAY] then
+    local ok, a = pcall(vim.json.decode, nb.join(data[M.ARRAY]))
+    if ok and type(a) == "table" and a.shape then
+      return M.array_lines(a)
+    end
+  end
   if opts.images == "braille" then
     if data[M.VECTOR] and opts.plot.mode ~= "raster" then
       return { { image = data, mime = M.VECTOR } }
@@ -241,6 +249,57 @@ local function data_lines(data, opts)
   return { "[" .. tostring(mime) .. "]" }
 end
 
+--- tqdm-style progress line ("desc: 42%|████▏     | 42/100 [00:01<00:02, 30it/s]") as
+--- colored chunks, or nil for any other line.
+function M.progress_chunks(line)
+  local desc, pct, bar, rest = line:match("^(.-)(%d+%%)|([^|]*)|(.*)$")
+  if not pct then
+    return nil
+  end
+  return {
+    chunks = {
+      { desc, "FolioMuted" },
+      { pct, "FolioProgress" },
+      { " ", "FolioMuted" },
+      { bar, "FolioProgress" },
+      { " " .. vim.trim(rest), "FolioMuted" },
+    },
+  }
+end
+
+local function fmt_number(x)
+  if x == math.floor(x) and math.abs(x) < 1e15 then
+    return tostring(math.floor(x))
+  end
+  return ("%.4g"):format(x)
+end
+
+--- Summary of a big numpy array / torch tensor: one header line, then a preview.
+function M.array_lines(a)
+  local header = {
+    { a.kind .. " ", "FolioLabel" },
+    { a.dtype .. " ", "FolioOutput" },
+    { "(" .. table.concat(vim.tbl_map(tostring, a.shape), ", ") .. ")", "FolioCount" },
+  }
+  if a.device then
+    header[#header + 1] = { " · " .. a.device, "FolioMuted" }
+  end
+  if a.requires_grad then
+    header[#header + 1] = { " · requires_grad", "FolioMuted" }
+  end
+  if type(a.stats) == "table" then
+    header[#header + 1] = {
+      (" · min %s · max %s · mean %s"):format(fmt_number(a.stats.min), fmt_number(a.stats.max), fmt_number(a.stats.mean)),
+      "FolioMuted",
+    }
+  end
+  local out = { { chunks = header } }
+  for _, l in ipairs(a.preview or {}) do
+    out[#out + 1] = { l, "FolioOutput" }
+  end
+  return out
+end
+
 --- Flatten a cell's outputs into { {text, hl} | {image = data, mime = mime}, ... }.
 function M.output_lines(outputs, opts)
   local lines = {}
@@ -252,7 +311,10 @@ function M.output_lines(outputs, opts)
   for _, o in ipairs(outputs or {}) do
     local t = o.output_type
     if t == "stream" then
-      add(text_lines(nb.join(o.text)), o.name == "stderr" and "FolioStderr" or "FolioOutput")
+      local hl = o.name == "stderr" and "FolioStderr" or "FolioOutput"
+      for _, line in ipairs(text_lines(nb.join(o.text))) do
+        lines[#lines + 1] = M.progress_chunks(line) or { line, hl }
+      end
     elseif t == "execute_result" or t == "display_data" then
       for _, l in ipairs(data_lines(o.data or {}, opts)) do
         lines[#lines + 1] = type(l) == "table" and l or { l, "FolioOutput" }
@@ -281,6 +343,16 @@ local STYLES = {
   box = { left = "╭─ ", fill = "─", kernel_end = " ─╮", corner = "╮", bottom = { "╰", "─", "╯" } },
 }
 
+--- 0.42s, 3.1s, 12s, 2m05s
+function M.duration(secs)
+  if secs < 10 then
+    return ("%.1fs"):format(secs)
+  elseif secs < 60 then
+    return ("%ds"):format(secs)
+  end
+  return ("%dm%02ds"):format(secs / 60, secs % 60)
+end
+
 local function header_chunks(cell, st, width, kernel, style, hl)
   local chunks, used = {}, 0
   local function push(text, group)
@@ -291,6 +363,10 @@ local function header_chunks(cell, st, width, kernel, style, hl)
   if cell.type == "code" then
     local count = st.running and "*" or (st.execution_count and tostring(st.execution_count) or " ")
     push("In [" .. count .. "]", st.running and "FolioRunning" or "FolioCount")
+    local secs = st.running and st.started_at and (vim.uv.now() - st.started_at) / 1000 or st.elapsed
+    if secs then
+      push(" · " .. M.duration(secs), st.running and "FolioRunning" or "FolioMuted")
+    end
   else
     push(cell.type, "FolioLabel")
   end
@@ -300,7 +376,7 @@ local function header_chunks(cell, st, width, kernel, style, hl)
   if kernel then
     local state = kernel.state
     right = {
-      { " " .. kernel.name .. " ", "FolioMuted" },
+      { " " .. (kernel.label and kernel:label() or kernel.name) .. " ", "FolioMuted" },
       { "● " .. state, KERNEL_HL[state] or "FolioMuted" },
       { style.kernel_end, hl },
     }
@@ -415,7 +491,7 @@ function M.render(buf, bst, cells, opts, get_plot, active)
         local used = 0
         if i == status_cell then
           virt_text = {
-            { " " .. kernel.name .. " ", "FolioMuted" },
+            { " " .. (kernel.label and kernel:label() or kernel.name) .. " ", "FolioMuted" },
             { "● " .. kernel.state, KERNEL_HL[kernel.state] or "FolioMuted" },
           }
           used = vim.fn.strdisplaywidth(virt_text[1][1] .. virt_text[2][1])
@@ -461,7 +537,11 @@ function M.render(buf, bst, cells, opts, get_plot, active)
           vim.list_extend(virt, M.plot_lines(get_plot(l.image, l.mime, M.plot_width(buf, opts)), gutter))
         elseif shown < max then
           shown = shown + 1
-          virt[#virt + 1] = { gutter, { l[1], l[2] } }
+          if l.chunks then
+            virt[#virt + 1] = { gutter, unpack(l.chunks) }
+          else
+            virt[#virt + 1] = { gutter, { l[1], l[2] } }
+          end
         else
           hidden = hidden + 1
         end

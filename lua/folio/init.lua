@@ -25,6 +25,7 @@ M.config = {
     max_cols = 30, -- wider frames show the first and last columns around a …
     max_cell_width = 30,
   },
+  completion = true, -- kernel completions in nvim-cmp (or 'omnifunc' without cmp)
   keymaps = {
     run_and_next = { "<S-CR>", "<leader>nn" },
     run = { "<C-CR>", "<leader>nr" },
@@ -36,6 +37,14 @@ M.config = {
     new_below = "<leader>nj",
     new_above = "<leader>nk",
     toggle_type = "<leader>nm",
+    run_below = "<leader>nb",
+    move_up = "<leader>nK",
+    move_down = "<leader>nJ",
+    split = "<leader>ns",
+    merge = "<leader>nM",
+    variables = "<leader>nv",
+    pick_kernel = "<leader>nP",
+    hover = "K", -- the kernel's docs for the name under the cursor, else LSP hover
     next_cell = "]c",
     prev_cell = "[c",
     textobj_inner = "ic",
@@ -145,6 +154,35 @@ local function content(buf, cell)
   return api.nvim_buf_get_lines(buf, cell.first, cell.last + 1, false)
 end
 
+--- The current cell's code and the cursor offset in it (in characters, as Jupyter counts).
+function M.cell_code_at_cursor(buf)
+  local cell = current(buf)
+  local lines = content(buf, cell)
+  local row, col = unpack(api.nvim_win_get_cursor(0))
+  row = row - 1 - cell.first
+  if row < 0 or row >= #lines then
+    return nil
+  end
+  local pos = 0
+  for i = 1, row do
+    pos = pos + vim.fn.strchars(lines[i]) + 1
+  end
+  pos = pos + vim.fn.strchars(lines[row + 1]:sub(1, col))
+  return table.concat(lines, "\n"), pos, cell, lines
+end
+
+--- Buffer (row, byte col) of a character offset inside a cell's code.
+function M.offset_to_pos(cell, lines, offset)
+  for i, line in ipairs(lines) do
+    local n = vim.fn.strchars(line)
+    if offset <= n then
+      return cell.first + i - 1, #vim.fn.strcharpart(line, 0, offset)
+    end
+    offset = offset - n - 1
+  end
+  return cell.last, #(lines[#lines] or "")
+end
+
 local kernel -- defined below
 
 -- Hash of each image, keyed by its output `data` table (weak: never saved, never recomputed).
@@ -214,6 +252,33 @@ end
 -- Kernel
 ---------------------------------------------------------------------------
 
+-- What a terminal shows after carriage returns (tqdm and friends redraw one line).
+local function collapse_cr(text)
+  return (text:gsub("[^\n]*\r([^\n\r])", "%1"))
+end
+
+--- While cells run, redraw every second so their headers show the elapsed time.
+local function tick(buf)
+  local bst = M.buffers[buf]
+  if not bst or bst.ticker then
+    return
+  end
+  bst.ticker = vim.uv.new_timer()
+  bst.ticker:start(1000, 1000, vim.schedule_wrap(function()
+    local running = false
+    for _, st in pairs(bst.cells) do
+      running = running or (st.running and st.started_at ~= nil)
+    end
+    if running and M.buffers[buf] == bst then
+      M.render(buf)
+    elseif bst.ticker then
+      bst.ticker:stop()
+      bst.ticker:close()
+      bst.ticker = nil
+    end
+  end))
+end
+
 local function on_event(buf, ev)
   local bst = M.buffers[buf]
   if not bst then
@@ -221,21 +286,50 @@ local function on_event(buf, ev)
   end
   local st = ev.req and bst.cells[bst.pending[ev.req]]
   if ev.type == "output" and st then
+    if st.clear_pending then -- clear_output(wait=True): clear right before the next output
+      st.outputs, st.clear_pending = {}, nil
+    end
     local outs, o = st.outputs, ev.output
     local last = outs[#outs]
     if o.output_type == "stream" and last and last.output_type == "stream" and last.name == o.name then
-      last.text = nb.join(last.text) .. o.text
+      last.text = collapse_cr(nb.join(last.text) .. o.text)
     else
+      if o.output_type == "stream" then
+        o.text = collapse_cr(o.text)
+      end
       outs[#outs + 1] = o
     end
+    if ev.display_id then -- remembered for update_display_data, never saved
+      bst.displays[ev.display_id] = bst.displays[ev.display_id] or {}
+      table.insert(bst.displays[ev.display_id], o)
+    end
+  elseif ev.type == "update" then
+    for _, o in ipairs(bst.displays[ev.display_id] or {}) do
+      o.data, o.metadata = ev.output.data, ev.output.metadata
+    end
   elseif ev.type == "clear" and st then
-    st.outputs = {}
+    if ev.wait then
+      st.clear_pending = true
+    else
+      st.outputs = {}
+    end
+  elseif ev.type == "started" and st then
+    st.started_at = vim.uv.now()
+    tick(buf)
+  elseif ev.type == "notice" then
+    vim.notify("folio: " .. ev.message, vim.log.levels.WARN)
   elseif ev.type == "done" then
     if st then
-      st.running = false
+      st.running, st.started_at, st.clear_pending = false, nil, nil
+      if type(ev.elapsed) == "number" then
+        st.elapsed = ev.elapsed
+      end
       if ev.status ~= "aborted" and ev.execution_count ~= vim.NIL then
         st.execution_count = ev.execution_count
       end
+    end
+    if next(bst.pending, next(bst.pending)) == nil then -- this was the last one
+      require("folio.vars").refresh(buf)
     end
     bst.pending[ev.req] = nil
     if api.nvim_buf_is_valid(buf) then
@@ -263,6 +357,7 @@ function kernel(buf)
     bst.kernel = Kernel.new({
       python = python(),
       name = bst.kernel_name,
+      kernel_python = bst.kernel_python,
       cwd = vim.fn.fnamemodify(bst.path, ":p:h"),
       display = {
         plot = M.config.images == "braille" and M.config.plot.mode ~= "raster" and {
@@ -295,6 +390,7 @@ local function run_cell(buf, cell)
   local st = bst.cells[cell.key]
   st.outputs = {}
   st.running = true
+  st.elapsed, st.started_at, st.clear_pending = nil, nil, nil
   bst.pending[kernel(buf):execute(code)] = cell.key
 end
 
@@ -345,6 +441,15 @@ function A.run_above()
   local buf = api.nvim_get_current_buf()
   local _, idx, cells = current(buf)
   for i = 1, idx - 1 do
+    run_cell(buf, cells[i])
+  end
+  M.render(buf)
+end
+
+function A.run_below()
+  local buf = api.nvim_get_current_buf()
+  local _, idx, cells = current(buf)
+  for i = idx, #cells do
     run_cell(buf, cells[i])
   end
   M.render(buf)
@@ -470,6 +575,171 @@ function A.toggle_type()
   M.render(buf)
 end
 
+--- Move the current cell past its neighbour (dir = -1 up, 1 down). :move keeps the
+--- extmarks, so outputs travel with the cell, and it's a single undo step.
+local function move(dir)
+  local buf = api.nvim_get_current_buf()
+  local cell, idx, cells = current(buf)
+  local other = cells[idx + dir]
+  if not cell.header or not other or not other.header then
+    return
+  end
+  local first, last = cell.header + 1, math.max(cell.last, cell.header) + 1
+  local cursor_offset = api.nvim_win_get_cursor(0)[1] - first
+  local target = dir < 0 and other.header or math.max(other.last, other.header) + 1
+  vim.cmd(("silent %d,%dmove %d"):format(first, last, target))
+  local new_first = dir < 0 and other.header + 1 or target - (last - first)
+  api.nvim_win_set_cursor(0, { new_first + cursor_offset, 0 })
+  M.render(buf)
+end
+
+function A.move_up()
+  move(-1)
+end
+
+function A.move_down()
+  move(1)
+end
+
+--- Split the current cell above the cursor line.
+function A.split()
+  local buf = api.nvim_get_current_buf()
+  local cell = current(buf)
+  local row = api.nvim_win_get_cursor(0)[1] - 1
+  if row <= (cell.header or -1) or row == cell.first then
+    return vim.notify("folio: put the cursor on the line that should start the new cell")
+  end
+  api.nvim_buf_set_lines(buf, row, row, false, { nb.header_for(cell.type) })
+  M.render(buf)
+end
+
+--- Merge the next cell into the current one (its outputs are dropped, like Jupyter).
+function A.merge()
+  local buf = api.nvim_get_current_buf()
+  local cell, idx, cells = current(buf)
+  local other = cells[idx + 1]
+  if not other or not other.header then
+    return
+  end
+  if other.type ~= cell.type then
+    return vim.notify("folio: can't merge a " .. other.type .. " cell into a " .. cell.type .. " cell")
+  end
+  api.nvim_buf_set_lines(buf, other.header, other.header + 1, false, {})
+  M.render(buf)
+end
+
+local ANSI = "\27%[[%d;?]*[A-Za-z]"
+
+--- The kernel's help for the name under the cursor (docstring, signature, type, value);
+--- falls back to LSP hover when the kernel has nothing (or isn't running).
+function A.hover()
+  local buf = api.nvim_get_current_buf()
+  local bst = M.buffers[buf]
+  local function lsp()
+    if #vim.lsp.get_clients({ bufnr = buf }) > 0 then
+      vim.lsp.buf.hover()
+    end
+  end
+  local code, pos, cell = M.cell_code_at_cursor(buf)
+  if not code or cell.type ~= "code" or not (bst.kernel and bst.kernel.started) then
+    return lsp()
+  end
+  bst.kernel:ask("inspect", { code = code, cursor_pos = pos }, function(r)
+    if not r.found then
+      return lsp()
+    end
+    local lines = vim.split((r.text or ""):gsub(ANSI, ""), "\n", { plain = true })
+    vim.lsp.util.open_floating_preview(lines, "text", {
+      border = "rounded",
+      max_width = math.min(100, vim.o.columns - 4),
+      max_height = math.floor(vim.o.lines / 2),
+      focus_id = "folio_hover",
+    })
+  end)
+end
+
+--- Pick the kernel (kernelspec, conda env or venv) for this notebook.
+function A.pick_kernel()
+  local buf = api.nvim_get_current_buf()
+  local bst = M.buffers[buf]
+  kernel(buf):ask("kernels", {}, function(r)
+    if r.error or not r.kernels or #r.kernels == 0 then
+      return vim.notify("folio: no kernels found " .. (r.error or ""), vim.log.levels.WARN)
+    end
+    vim.ui.select(r.kernels, {
+      prompt = "Kernel for this notebook",
+      format_item = function(item)
+        local current = item.kernel == bst.kernel_name and item.python == bst.kernel_python
+        return (current and "● " or "  ") .. item.label
+      end,
+    }, function(choice)
+      if not choice then
+        return
+      end
+      bst.kernel_name, bst.kernel_python = choice.kernel, choice.python
+      local meta = bst.nb.metadata or {}
+      bst.nb.metadata = meta
+      if not choice.python then
+        meta.kernelspec = { name = choice.kernel, display_name = choice.label, language = choice.language }
+      end
+      meta.folio = choice.python and { python = choice.python } or nil
+      vim.bo[buf].modified = true
+      for _, st in pairs(bst.cells) do
+        st.running = false
+      end
+      bst.pending = {}
+      kernel(buf):switch(choice.kernel, choice.python)
+      M.render(buf)
+    end)
+  end)
+end
+
+--- Use a kernel that's already running: a connection file, "host:/path/kernel-1.json"
+--- over ssh, or (no argument) one of the kernels running on this machine.
+function A.connect(arg)
+  local buf = api.nvim_get_current_buf()
+  local bst = M.buffers[buf]
+  local function attach(path, ssh)
+    for _, st in pairs(bst.cells) do
+      st.running = false
+    end
+    bst.pending = {}
+    kernel(buf):attach(path, ssh)
+    M.render(buf)
+  end
+  if arg and arg ~= "" then
+    local host, remote = arg:match("^([^/:]+):(.+)$")
+    if host then
+      return attach(remote, host)
+    end
+    return attach(vim.fn.fnamemodify(vim.fn.expand(arg), ":p"))
+  end
+  kernel(buf):ask("running", {}, function(r)
+    if r.error or not r.running or #r.running == 0 then
+      return vim.notify("folio: no running kernels found " .. (r.error or ""), vim.log.levels.WARN)
+    end
+    vim.ui.select(r.running, {
+      prompt = "Connect to kernel",
+      format_item = function(item)
+        local age = item.age < 3600 and ("%dm ago"):format(item.age / 60) or ("%dh ago"):format(item.age / 3600)
+        return vim.fn.fnamemodify(item.path, ":t") .. "  (" .. age .. ")"
+      end,
+    }, function(choice)
+      if choice then
+        attach(choice.path)
+      end
+    end)
+  end)
+end
+
+function A.variables()
+  require("folio.vars").toggle(api.nvim_get_current_buf())
+end
+
+function A.view(expr)
+  require("folio.viewer").open(api.nvim_get_current_buf(), expr)
+end
+
 function A.next_cell()
   local _, idx, cells = current(0)
   local target = cells[math.min(idx + vim.v.count1, #cells)]
@@ -521,6 +791,13 @@ local COMMANDS = {
   NbNewBelow = A.new_below,
   NbNewAbove = A.new_above,
   NbToggleType = A.toggle_type,
+  NbRunBelow = A.run_below,
+  NbMoveUp = A.move_up,
+  NbMoveDown = A.move_down,
+  NbSplit = A.split,
+  NbMerge = A.merge,
+  NbKernel = A.pick_kernel,
+  NbVars = A.variables,
 }
 
 local function map(modes, lhs, rhs, buf, desc)
@@ -539,8 +816,16 @@ end
 
 local function attach(buf)
   for name, fn in pairs(COMMANDS) do
-    api.nvim_buf_create_user_command(buf, name, fn, {})
+    api.nvim_buf_create_user_command(buf, name, function()
+      fn()
+    end, {})
   end
+  api.nvim_buf_create_user_command(buf, "NbConnect", function(o)
+    A.connect(o.args)
+  end, { nargs = "?", complete = "file", desc = "connection file, host:/path, or pick a running kernel" })
+  api.nvim_buf_create_user_command(buf, "NbView", function(o)
+    A.view(o.args ~= "" and o.args or vim.fn.expand("<cword>"))
+  end, { nargs = "?", desc = "open a DataFrame / array (any expression) in the data viewer" })
 
   local k = M.config.keymaps
   map({ "n", "i" }, k.run_and_next, function()
@@ -563,6 +848,28 @@ local function attach(buf)
   map({ "n", "x", "o" }, k.prev_cell, A.prev_cell, buf, "previous cell")
   map({ "x", "o" }, k.textobj_inner, ":<C-u>lua require('folio').textobj(false)<CR>", buf, "inner cell")
   map({ "x", "o" }, k.textobj_around, ":<C-u>lua require('folio').textobj(true)<CR>", buf, "around cell")
+  map("n", k.run_below, A.run_below, buf, "run this cell and the ones below")
+  map("n", k.move_up, A.move_up, buf, "move cell up")
+  map("n", k.move_down, A.move_down, buf, "move cell down")
+  map("n", k.split, A.split, buf, "split cell at the cursor")
+  map("n", k.merge, A.merge, buf, "merge with the next cell")
+  map("n", k.variables, A.variables, buf, "variable explorer")
+  map("n", k.pick_kernel, A.pick_kernel, buf, "pick kernel / env")
+  map("n", k.hover, A.hover, buf, "kernel help for the name under the cursor")
+  if k.hover then
+    -- LSP clients attach after us and map K too; take it back for notebooks
+    api.nvim_create_autocmd("LspAttach", {
+      buffer = buf,
+      callback = function()
+        vim.schedule(function()
+          map("n", k.hover, A.hover, buf, "kernel help for the name under the cursor")
+        end)
+      end,
+    })
+  end
+  if M.config.completion then
+    require("folio.cmp").attach(buf)
+  end
 
   local group = api.nvim_create_augroup("folio_buf_" .. buf, { clear = true })
   api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "WinResized", "VimResized" }, {
@@ -605,6 +912,10 @@ local function attach(buf)
         bst.closing = true
         bst.kernel:shutdown(1000)
       end
+      if bst and bst.ticker then
+        bst.ticker:stop()
+        bst.ticker:close()
+      end
       M.buffers[buf] = nil
       api.nvim_del_augroup_by_id(group)
     end,
@@ -631,6 +942,8 @@ function M.open(buf, path)
     pending = old and old.pending or {},
     kernel = old and old.kernel,
     kernel_name = (meta.kernelspec or {}).name or "python3",
+    kernel_python = type(meta.folio) == "table" and meta.folio.python or nil,
+    displays = old and old.displays or {},
     with_id = (doc.nbformat_minor or 0) >= 5,
   }
   doc.cells = nil

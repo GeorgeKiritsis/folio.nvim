@@ -10,25 +10,39 @@ local SIDECAR = vim.fs.joinpath(
   "folio_sidecar.py"
 )
 
---- opts: { python, name, cwd, display = {plot, table} | nil, on_event = function(event) }
+--- opts: {
+---   python,          -- interpreter for the sidecar (needs jupyter_client)
+---   name,            -- kernelspec name
+---   kernel_python,   -- run ipykernel with this python instead (conda env / venv)
+---   cwd, display = {plot, table} | nil, on_event = function(event)
+--- }
 function M.new(opts)
   return setmetatable({
     python = opts.python,
     name = opts.name or "python3",
+    kernel_python = opts.kernel_python,
     cwd = opts.cwd,
     display = opts.display,
     on_event = opts.on_event,
     state = "stopped",
     next_req = 0,
-    next_plot = 0,
-    plot_callbacks = {},
+    next_cb = 0,
+    callbacks = {}, -- braille / reply callbacks by request id
     started = false, -- kernel started (the process can run without one)
+    remote = nil, -- connection file of an attached kernel
     job = nil,
   }, Kernel)
 end
 
 function Kernel:alive()
   return self.job ~= nil
+end
+
+function Kernel:label()
+  if self.remote then
+    return vim.fn.fnamemodify(self.remote, ":t:r")
+  end
+  return self.kernel_python and vim.fn.fnamemodify(self.kernel_python, ":h:h:t") or self.name
 end
 
 --- Run the sidecar process; the kernel itself starts on the first start().
@@ -49,9 +63,9 @@ function Kernel:spawn()
             if ev.type == "status" then
               self.state = ev.state
             end
-            if ev.type == "braille" then
-              local cb = self.plot_callbacks[ev.req]
-              self.plot_callbacks[ev.req] = nil
+            if ev.type == "braille" or ev.type == "reply" then
+              local cb = self.callbacks[ev.req]
+              self.callbacks[ev.req] = nil
               if cb then
                 cb(ev)
               end
@@ -73,8 +87,8 @@ function Kernel:spawn()
       self.job = nil
       self.started = false
       self.state = "stopped"
-      local callbacks = self.plot_callbacks
-      self.plot_callbacks = {}
+      local callbacks = self.callbacks
+      self.callbacks = {}
       for _, cb in pairs(callbacks) do
         cb({ error = "bridge exited" })
       end
@@ -94,8 +108,32 @@ function Kernel:start()
   if self.job and not self.started then
     self.started = true
     self.state = "starting"
-    self:send({ op = "start", kernel = self.name, cwd = self.cwd, display = self.display })
+    self:send({
+      op = "start",
+      kernel = self.name,
+      python = self.kernel_python,
+      cwd = self.cwd,
+      display = self.display,
+    })
   end
+end
+
+--- Shut the current kernel down and start another (kernelspec name and/or env python).
+function Kernel:switch(name, kernel_python)
+  self.name, self.kernel_python, self.remote = name or "python3", kernel_python, nil
+  self:spawn()
+  self.started = true
+  self.state = "starting"
+  self:send({ op = "switch", kernel = self.name, python = kernel_python, cwd = self.cwd, display = self.display })
+end
+
+--- Use a kernel that's already running: its connection file, on `ssh` host if given.
+function Kernel:attach(connection_file, ssh)
+  self.remote = ssh and (ssh .. ":" .. connection_file) or connection_file
+  self:spawn()
+  self.started = true
+  self.state = "starting"
+  self:send({ op = "attach", connection_file = connection_file, ssh = ssh, display = self.display })
 end
 
 function Kernel:send(msg)
@@ -116,16 +154,35 @@ function Kernel:interrupt()
   self:send({ op = "interrupt" })
 end
 
---- Render a base64 image as braille; cb receives { segments } or { error }.
-function Kernel:braille(png, width, max_height, cb)
+local function request(self, prefix, msg, cb)
   self:spawn()
   if not self.job then
     return cb({ error = "bridge not running" })
   end
-  self.next_plot = self.next_plot + 1
-  local id = "b" .. self.next_plot
-  self.plot_callbacks[id] = cb
-  self:send({ op = "braille", req = id, png = png, width = width, max_height = max_height })
+  self.next_cb = self.next_cb + 1
+  local id = prefix .. self.next_cb
+  self.callbacks[id] = cb
+  msg.req = id
+  self:send(msg)
+end
+
+--- Render a base64 image as braille; cb receives { segments } or { error }.
+function Kernel:braille(png, width, max_height, cb)
+  request(self, "b", { op = "braille", png = png, width = width, max_height = max_height }, cb)
+end
+
+--- Ask the kernel something (complete, inspect, expr, kernels, running); cb gets the reply.
+--- Questions about the running kernel get { error = "no kernel" } until one is started.
+function Kernel:ask(kind, params, cb)
+  local msg = vim.tbl_extend("force", params or {}, { op = "ask", kind = kind })
+  request(self, "r", msg, cb)
+end
+
+--- Evaluate a Python expression that returns a JSON string, in the kernel; cb(value, err).
+function Kernel:eval_json(expr, cb)
+  self:ask("expr", { expr = expr }, function(r)
+    cb(r.value, r.error)
+  end)
 end
 
 function Kernel:restart()
