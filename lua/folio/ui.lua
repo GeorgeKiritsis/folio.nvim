@@ -230,7 +230,10 @@ local function data_lines(data, opts, width)
       return M.array_lines(a)
     end
   end
-  if opts.images == "braille" then
+  if opts.images == "kitty" and data["image/png"] and vim.o.termguicolors then
+    return { { kitty = data } }
+  end
+  if opts.images == "braille" or opts.images == "kitty" then
     if data[M.VECTOR] and opts.plot.mode ~= "raster" then
       return { { image = data, mime = M.VECTOR } }
     end
@@ -633,6 +636,9 @@ function M.render(buf, bst, cells, opts, get_plot, active)
             table.insert(tl, 1, gutter)
             virt[#virt + 1] = tl
           end
+        elseif l.kitty then
+          local img = require("folio.images").lines(l.kitty, M.plot_width(buf, opts), opts.plot.max_height, gutter)
+          vim.list_extend(virt, img or { { gutter, { "[image/png]", "FolioMuted" } } })
         elseif l.image then
           -- plots don't count towards max_output_lines
           vim.list_extend(virt, M.plot_lines(get_plot(l.image, l.mime, M.plot_width(buf, opts)), gutter))

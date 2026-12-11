@@ -21,7 +21,7 @@ end
 local PROBE = [[
 import importlib, json
 out = {}
-for name in ["jupyter_client", "ipykernel", "numpy", "PIL", "matplotlib", "pandas", "polars", "tqdm"]:
+for name in ["jupyter_client", "ipykernel", "numpy", "PIL", "matplotlib", "pandas", "polars", "tqdm", "nbconvert"]:
     try:
         out[name] = getattr(importlib.import_module(name), "__version__", "ok")
     except Exception:
@@ -70,8 +70,9 @@ function M.check()
     pandas = "tables and the data viewer",
     polars = "polars tables (optional)",
     tqdm = "progress bars (optional)",
+    nbconvert = ":NbExport to html / pdf / markdown (optional)",
   }
-  for _, name in ipairs({ "numpy", "PIL", "matplotlib", "pandas", "polars", "tqdm" }) do
+  for _, name in ipairs({ "numpy", "PIL", "matplotlib", "pandas", "polars", "tqdm", "nbconvert" }) do
     if mods[name] ~= vim.NIL then
       health.ok(("%s %s"):format(name, mods[name]))
     else
@@ -82,6 +83,30 @@ function M.check()
     health.ok("kernels: " .. table.concat(mods._kernels, ", "))
   else
     health.warn("no Jupyter kernels registered", { "python -m ipykernel install --user" })
+  end
+
+  local cfg = require("folio").config
+  local images = require("folio.images")
+  if cfg.images == "kitty" then
+    if not vim.o.termguicolors then
+      health.warn("images = 'kitty' needs 'termguicolors' (the image id is the text color)")
+    elseif not images.supported() then
+      health.warn("images = 'kitty', but this doesn't look like kitty / Ghostty", { "use images = 'braille'" })
+    else
+      health.ok("images: real images (kitty graphics protocol)")
+    end
+    if vim.env.TMUX then
+      local pass = vim.system({ "tmux", "show", "-gv", "allow-passthrough" }, { text = true }):wait()
+      if vim.trim(pass.stdout or "") ~= "on" and vim.trim(pass.stdout or "") ~= "all" then
+        health.warn("tmux: allow-passthrough is off, images won't reach the terminal",
+          { "set -g allow-passthrough on  (in tmux.conf)" })
+      else
+        health.ok("tmux: allow-passthrough on")
+      end
+    end
+  else
+    health.ok(("images: %s%s"):format(cfg.images, images.supported()
+      and " (this terminal can show real images: images = 'kitty' or :NbImages kitty)" or ""))
   end
 
   if pcall(require, "cmp") then

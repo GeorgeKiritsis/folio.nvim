@@ -11,7 +11,11 @@ M.config = {
   max_output_lines = 30,
   style = "box", -- "box": rounded frames like Jupyter, "bar": a bar above each cell
   toolbar = true, -- clickable Run / Stop / Restart / ... buttons in the window bar
-  images = "braille", -- "braille" | "placeholder"
+  -- "braille": plots drawn with braille characters, in any terminal;
+  -- "kitty": real images in kitty / Ghostty (also in tmux with allow-passthrough on);
+  -- "auto": "kitty" when the terminal supports it, else "braille"; "placeholder": [image/png]
+  images = "braille",
+  strip_outputs = false, -- :w saves the notebook without outputs (they stay on screen)
   plot = {
     width = 80, -- max plot width in characters (shrinks with the window)
     max_height = 24, -- max plot height in lines
@@ -361,7 +365,7 @@ function kernel(buf)
       kernel_python = bst.kernel_python,
       cwd = vim.fn.fnamemodify(bst.path, ":p:h"),
       display = {
-        plot = M.config.images == "braille" and M.config.plot.mode ~= "raster" and {
+        plot = M.config.images ~= "placeholder" and M.config.plot.mode ~= "raster" and {
           width = M.config.plot.width,
           max_height = M.config.plot.max_height,
         } or vim.NIL,
@@ -789,6 +793,79 @@ M.actions = A
 -- Buffer lifecycle
 ---------------------------------------------------------------------------
 
+M.EXPORT_FORMATS = { "html", "pdf", "webpdf", "py", "script", "markdown", "latex", "rst", "ipynb" }
+
+--- Export the notebook (as it is in the buffer, saved or not) next to the file.
+--- "py" is the buffer itself (jupytext percent format); "ipynb" is a copy without
+--- outputs; everything else goes through nbconvert.
+function A.export(fmt)
+  local buf = api.nvim_get_current_buf()
+  local bst = M.buffers[buf]
+  fmt = (fmt and fmt ~= "") and fmt or "html"
+  local path = vim.fn.fnamemodify(bst.path, ":p")
+  local dir, stem = vim.fn.fnamemodify(path, ":h"), vim.fn.fnamemodify(path, ":t:r")
+  if fmt == "py" then
+    local out = dir .. "/" .. stem .. ".py"
+    local lines = { "# ---", "# jupyter:", "#   jupytext:", "#     formats: ipynb,py:percent", "# ---", "" }
+    vim.list_extend(lines, api.nvim_buf_get_lines(buf, 0, -1, false))
+    vim.fn.writefile(lines, out)
+    return vim.notify("folio: exported " .. vim.fn.fnamemodify(out, ":~:."))
+  end
+  if fmt == "ipynb" then
+    local out = dir .. "/" .. stem .. ".stripped.ipynb"
+    nb.write(out, M.document(buf, true))
+    return vim.notify("folio: exported " .. vim.fn.fnamemodify(out, ":~:."))
+  end
+  -- nbconvert reads a file: write the buffer's current state to a temp copy with the same name
+  local tmpdir = vim.fn.tempname()
+  vim.fn.mkdir(tmpdir, "p")
+  local src = tmpdir .. "/" .. stem .. ".ipynb"
+  nb.write(src, M.document(buf, false))
+  local pythons = { python() }
+  if bst.kernel_python then
+    pythons[#pythons + 1] = bst.kernel_python
+  end
+  vim.notify(("folio: exporting to %s…"):format(fmt))
+  local function try(i)
+    local py = pythons[i]
+    if not py then
+      return vim.notify("folio: nbconvert not found; pip install nbconvert", vim.log.levels.ERROR)
+    end
+    vim.system({ py, "-m", "nbconvert", "--to", fmt, "--output-dir", dir, src }, { text = true }, function(r)
+      vim.schedule(function()
+        if r.code ~= 0 and (r.stderr or ""):find("No module named nbconvert", 1, true) then
+          return try(i + 1)
+        end
+        vim.fn.delete(tmpdir, "rf")
+        if r.code ~= 0 then
+          local err = vim.trim(r.stderr or "")
+          local last = vim.split(err, "\n")
+          local hint = fmt == "pdf" and "\n(pdf needs xelatex; :NbExport webpdf needs pip install 'nbconvert[webpdf]')" or ""
+          return vim.notify("folio: export failed: " .. (last[#last] or err) .. hint, vim.log.levels.ERROR)
+        end
+        local written = (r.stderr or ""):match("[Ww]riting %d+ bytes to ([^\n]+)")
+        vim.notify("folio: exported " .. vim.fn.fnamemodify(vim.trim(written or (dir .. "/" .. stem)), ":~:."))
+      end)
+    end)
+  end
+  try(1)
+end
+
+--- Switch how images are drawn: braille / kitty (no argument: toggle).
+function A.images(mode)
+  if not mode or mode == "" then
+    mode = M.config.images == "kitty" and "braille" or "kitty"
+  end
+  if mode == "kitty" and not vim.o.termguicolors then
+    return vim.notify("folio: kitty images need 'termguicolors'", vim.log.levels.WARN)
+  end
+  M.config.images = mode
+  for b in pairs(M.buffers) do
+    M.render(b)
+  end
+  vim.notify("folio: images: " .. mode)
+end
+
 local COMMANDS = {
   NbRun = A.run,
   NbRunNext = A.run_and_next,
@@ -836,6 +913,24 @@ local function attach(buf)
   api.nvim_buf_create_user_command(buf, "NbConnect", function(o)
     A.connect(o.args)
   end, { nargs = "?", complete = "file", desc = "connection file, host:/path, or pick a running kernel" })
+  api.nvim_buf_create_user_command(buf, "NbExport", function(o)
+    A.export(o.args)
+  end, {
+    nargs = "?",
+    complete = function()
+      return M.EXPORT_FORMATS
+    end,
+    desc = "export to html / pdf / webpdf / py / markdown / ... (default html)",
+  })
+  api.nvim_buf_create_user_command(buf, "NbImages", function(o)
+    A.images(o.args)
+  end, {
+    nargs = "?",
+    complete = function()
+      return { "braille", "kitty", "placeholder" }
+    end,
+    desc = "draw images as braille or as real images (kitty protocol)",
+  })
   api.nvim_buf_create_user_command(buf, "NbView", function(o)
     A.view(o.args ~= "" and o.args or vim.fn.expand("<cword>"))
   end, { nargs = "?", desc = "open a DataFrame / array (any expression) in the data viewer" })
@@ -997,13 +1092,9 @@ function M.open(buf, path)
   M.render(buf)
 end
 
---- BufWriteCmd handler: serialize the buffer back to .ipynb.
-function M.write(buf, path)
+--- The buffer as an nbformat document. strip: without outputs and execution counts.
+function M.document(buf, strip)
   local bst = M.buffers[buf]
-  if not bst then
-    return
-  end
-  path = vim.fn.fnamemodify(path, ":p")
   local doc = {}
   for k, v in pairs(bst.nb) do
     doc[k] = v
@@ -1011,11 +1102,24 @@ function M.write(buf, path)
   doc.cells = {}
   for _, cell in ipairs(M.cells(buf)) do
     local st = cell.key and bst.cells[cell.key] or {}
+    if strip then
+      st = vim.tbl_extend("force", st, { outputs = {}, execution_count = vim.NIL })
+    end
     doc.cells[#doc.cells + 1] = nb.make_cell(cell.type, content(buf, cell), st, bst.with_id)
   end
   doc.nbformat = doc.nbformat or 4
   doc.nbformat_minor = doc.nbformat_minor or 5
   doc.metadata = doc.metadata or vim.empty_dict()
+  return doc
+end
+
+--- BufWriteCmd handler: serialize the buffer back to .ipynb.
+function M.write(buf, path)
+  if not M.buffers[buf] then
+    return
+  end
+  path = vim.fn.fnamemodify(path, ":p")
+  local doc = M.document(buf, M.config.strip_outputs)
 
   local ok, err = pcall(nb.write, path, doc)
   if not ok then
@@ -1024,7 +1128,11 @@ function M.write(buf, path)
   if path == vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":p") then
     vim.bo[buf].modified = false
   end
-  vim.notify(("folio: wrote %s (%d cells)"):format(vim.fn.fnamemodify(path, ":~:."), #doc.cells))
+  vim.notify(("folio: wrote %s (%d cells%s)"):format(
+    vim.fn.fnamemodify(path, ":~:."),
+    #doc.cells,
+    M.config.strip_outputs and ", outputs stripped" or ""
+  ))
 end
 
 --- Statusline helper: "python3 ● idle" for notebook buffers, "" otherwise.
@@ -1091,6 +1199,9 @@ end
 
 function M.setup(opts)
   M.config = vim.tbl_deep_extend("force", M.config, opts or {})
+  if M.config.images == "auto" then
+    M.config.images = require("folio.images").supported() and vim.o.termguicolors and "kitty" or "braille"
+  end
   M.init()
 end
 

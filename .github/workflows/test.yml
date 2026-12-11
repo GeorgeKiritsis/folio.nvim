@@ -20,7 +20,7 @@ jobs:
           python-version: "3.12"
 
       - name: python packages
-        run: pip install jupyter_client ipykernel matplotlib pandas pillow numpy tqdm polars
+        run: pip install jupyter_client ipykernel matplotlib pandas pillow numpy tqdm polars nbconvert
 
       - uses: rhysd/action-setup-vim@v1
         with:
@@ -41,3 +41,6 @@ jobs:
 
       - name: markdown + latex (neovim)
         run: nvim --headless -u NONE -l tests/markdown.lua
+
+      - name: images, export, strip outputs (neovim)
+        run: FOLIO_PYTHON=$(which python) nvim --headless -u NONE -l tests/output.lua
