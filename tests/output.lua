@@ -168,10 +168,12 @@ check("export ipynb: stripped copy", #stripped.cells == #saved.cells and #(strip
 local has_nbconvert = vim.system({ folio.config.python, "-c", "import nbconvert" }):wait().code == 0
 if has_nbconvert then
   vim.cmd("NbExport html")
+  -- the file shows up before nbconvert has finished writing it
+  local html = ""
   check("export html via nbconvert", vim.wait(60000, function()
-    return vim.fn.filereadable(stem .. ".html") == 1
+    html = vim.fn.filereadable(stem .. ".html") == 1 and table.concat(vim.fn.readfile(stem .. ".html"), "\n") or ""
+    return html:find("</html>", 1, true) ~= nil
   end, 100))
-  local html = table.concat(vim.fn.readfile(stem .. ".html"), "\n")
   check("html has the plots", html:find("data:image/png;base64", 1, true) ~= nil)
 else
   print("skip export html (no nbconvert)")
