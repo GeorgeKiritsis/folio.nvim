@@ -60,7 +60,9 @@ them into view, or |:NbOutput|.
 4. KEYS                                                           *folio-keys*
 
 Buffer-local in notebooks. Change or disable (set to false) any of them in
-`opts.keymaps` (see |folio-config|).
+`opts.keymaps` (see |folio-config|). The `<leader>n` part is `keymaps.prefix`;
+change it to move them all at once, e.g. `keymaps = { prefix = "<localleader>j" }`.
+`"<prefix>"` inside a key stands for it: `run_all = "<prefix>A"`.
 
   <S-CR>  <leader>nn   run cell, go to the next one (adds one at the end)
   <C-CR>  <leader>nr   run cell
@@ -250,7 +252,7 @@ leave a blank line under it.
     strip_outputs = false,    -- :w without outputs (they stay on screen)
     plot = { width = 80, max_height = 24, mode = "auto" },  -- mode: "raster"
     tables = { max_rows = 20, max_cols = 30, max_cell_width = 30 },  -- or false
-    keymaps = { ... },        -- see |folio-keys|; false disables one
+    keymaps = { prefix = "<leader>n", ... }, -- |folio-keys|; false disables one
   })
 <
 `require("folio").status()` returns e.g. `python3 ● idle` for a statusline.

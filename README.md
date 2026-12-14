@@ -424,7 +424,7 @@ require("folio").setup({
     max_cols = 30,        -- wider frames: first and last columns (the window may fit fewer)
     max_cell_width = 30,
   },
-  keymaps = { ... },      -- see Keys; set one to false to disable it
+  keymaps = { prefix = "<leader>n", ... }, -- see Keys; false disables one
 })
 ```
 
@@ -439,7 +439,15 @@ Highlight groups (all `default`, so your colorscheme can override them): `FolioB
 
 ## Keys
 
-Buffer-local, configurable via `opts.keymaps`.
+Buffer-local, configurable via `opts.keymaps`. The `<leader>n` part is one setting,
+`keymaps.prefix`, so you can move all of them at once:
+
+```lua
+opts = { keymaps = { prefix = "<localleader>j" } }  -- <localleader>jr runs a cell, ...
+```
+
+Any single key can still be set to a full mapping (`clear = "<leader>xc"`) or to
+`false`, and `"<prefix>"` inside a key stands for the prefix (`run_all = "<prefix>A"`).
 
 | Key | Action |
 |---|---|

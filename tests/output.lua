@@ -103,8 +103,20 @@ end
 vim.o.termguicolors = true
 local tmp = vim.fn.tempname() .. ".ipynb"
 vim.fn.writefile(vim.fn.readfile("tests/fixtures/plot.ipynb"), tmp)
+vim.g.maplocalleader = ","
+folio.config.keymaps.prefix = "<localleader>j"
+folio.config.keymaps.clear = "<leader>xc"
 vim.cmd("edit " .. tmp)
 local buf = vim.api.nvim_get_current_buf()
+
+-- keymaps: one prefix moves the <prefix> keys, full keys stay as given
+local function mapped(lhs, mode)
+  return vim.fn.maparg(lhs, mode or "n", false, true).desc
+end
+check("keymap prefix applied", mapped(",ja") == "folio: run all cells" and mapped(",jn") ~= nil, mapped(",ja"))
+check("old prefix not mapped", mapped("<leader>na") == nil)
+check("full keys kept", mapped("<leader>xc") == "folio: clear cell output" and mapped("<S-CR>") ~= nil)
+check("prefix keys not in insert mode", mapped(",jn", "i") == nil and mapped("<S-CR>", "i") ~= nil)
 local function count(pattern)
   local c = 0
   for _, mk in ipairs(vim.api.nvim_buf_get_extmarks(buf, ui.ns, 0, -1, { details = true })) do

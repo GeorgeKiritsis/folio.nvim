@@ -32,23 +32,25 @@ M.config = {
   completion = true, -- kernel completions in nvim-cmp (or 'omnifunc' without cmp)
   markdown = true, -- render markdown cells (and LaTeX math) while the cursor is elsewhere
   keymaps = {
-    run_and_next = { "<S-CR>", "<leader>nn" },
-    run = { "<C-CR>", "<leader>nr" },
-    run_all = "<leader>na",
-    interrupt = "<leader>ni",
-    restart = "<leader>nR",
-    clear = "<leader>nc",
-    output = "<leader>no",
-    new_below = "<leader>nj",
-    new_above = "<leader>nk",
-    toggle_type = "<leader>nm",
-    run_below = "<leader>nb",
-    move_up = "<leader>nK",
-    move_down = "<leader>nJ",
-    split = "<leader>ns",
-    merge = "<leader>nM",
-    variables = "<leader>nv",
-    pick_kernel = "<leader>nP",
+    -- "<prefix>" in any key below stands for this, so one line moves them all
+    prefix = "<leader>n",
+    run_and_next = { "<S-CR>", "<prefix>n" },
+    run = { "<C-CR>", "<prefix>r" },
+    run_all = "<prefix>a",
+    interrupt = "<prefix>i",
+    restart = "<prefix>R",
+    clear = "<prefix>c",
+    output = "<prefix>o",
+    new_below = "<prefix>j",
+    new_above = "<prefix>k",
+    toggle_type = "<prefix>m",
+    run_below = "<prefix>b",
+    move_up = "<prefix>K",
+    move_down = "<prefix>J",
+    split = "<prefix>s",
+    merge = "<prefix>M",
+    variables = "<prefix>v",
+    pick_kernel = "<prefix>P",
     hover = "K", -- the kernel's docs for the name under the cursor, else LSP hover
     next_cell = "]c",
     prev_cell = "[c",
@@ -895,9 +897,12 @@ local function map(modes, lhs, rhs, buf, desc)
     return
   end
   modes = type(modes) == "table" and modes or { modes }
+  local prefix = M.config.keymaps.prefix or "<leader>n"
   for _, l in ipairs(type(lhs) == "table" and lhs or { lhs }) do
-    -- Leader mappings in insert mode would fire while typing text.
-    local m = l:lower():find("<leader>", 1, true) and vim.tbl_filter(function(x)
+    local prefixed = l:lower():find("^<prefix>") ~= nil
+    l = prefixed and prefix .. l:sub(9) or l
+    -- Leader / prefix mappings in insert mode would fire while typing text.
+    local m = (prefixed or l:lower():find("leader>", 1, true)) and vim.tbl_filter(function(x)
       return x ~= "i"
     end, modes) or modes
     vim.keymap.set(m, l, rhs, { buffer = buf, desc = "folio: " .. desc, silent = true })
