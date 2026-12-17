@@ -187,6 +187,7 @@ def plain(text):
     """Matplotlib mathtext ("$\\mathdefault{10^{-1}}$") as plain text ("10⁻¹")."""
     import re
 
+    text = str(text)  # FixedFormatter hands back whatever the labels were, e.g. boxplot's numpy ints
     if "$" not in text:
         return text
     text = text.replace("$", "")

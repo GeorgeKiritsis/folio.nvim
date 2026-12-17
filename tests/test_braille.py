@@ -208,6 +208,21 @@ def test_log_scale_labels_are_plain_text():
     assert "10³" in text and "α decay" in text, text
 
 
+def test_boxplot_tick_labels_that_are_not_strings():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    # boxplot labels its x ticks with numpy ints, not str
+    fig, ax = plt.subplots()
+    ax.boxplot(np.linspace(0, 230, 100))
+    text = "\n".join("".join(t for t, _ in row) for row in folio_braille.render_figure(fig, 60, 16)["segments"])
+    plt.close(fig)
+    assert "1" in text, text
+
+
 def test_height_is_capped():
     from PIL import Image
 

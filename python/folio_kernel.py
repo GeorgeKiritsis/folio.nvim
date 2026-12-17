@@ -55,7 +55,10 @@ def install(plot=None, table=None, array=True):
             def render(fig):
                 if not folio_braille.supports(fig):
                     return None  # no vector version: the editor rasterizes the PNG instead
-                return json.dumps(folio_braille.render_figure(fig, plot["width"], plot["max_height"]))
+                try:
+                    return json.dumps(folio_braille.render_figure(fig, plot["width"], plot["max_height"]))
+                except Exception:  # noqa: BLE001
+                    return None  # a figure braille can't draw still shows, as the rasterized PNG
 
             # A repr method instead of fmt.for_type(): importing pyplot runs IPython's
             # select_figure_formats(), which pops Figure from every formatter's registry.
