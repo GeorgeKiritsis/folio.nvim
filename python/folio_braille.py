@@ -269,6 +269,15 @@ def _draw_axes(canvas, ax, rect, renderer=None):
         if X0 <= x <= X1 and Y0 <= y <= Y1:
             canvas.set(x, y, color)
 
+    # Grid (ax.grid()): matplotlib keeps it on the ticks, not in ax.lines. A dot every
+    # 4 along each line, drawn first so the data goes over it.
+    for lines, across in ((ax.get_xgridlines(), False), (ax.get_ygridlines(), True)):
+        for ln in lines:
+            px, py, ok = dots(ln.get_xydata(), ln.get_transform())
+            if ln.get_visible() and ok.all() and len(px) == 2:
+                canvas.line(px[0], py[0], px[1], py[1], _mpl_hex(ln.get_color()),
+                            lambda x, y, c, a=across: (x if a else y) % 4 == 2 and plot(x, y, c))
+
     # Bars / histograms: filled rectangles.
     for patch in ax.patches:
         if isinstance(patch, Rectangle) and patch.get_visible():

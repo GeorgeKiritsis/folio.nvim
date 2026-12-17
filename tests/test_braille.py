@@ -242,6 +242,26 @@ def test_legend_goes_where_matplotlib_put_it():
         assert (y < len(rows) // 2) == want_top and (x < out["width"] // 2) == want_left, (loc, "\n".join(rows))
 
 
+def test_grid():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    def dots(**grid):
+        fig, ax = plt.subplots()
+        ax.plot([0, 1], [0, 0])
+        if grid:
+            ax.grid(**grid)
+        out = folio_braille.render_figure(fig, 60, 16)
+        plt.close(fig)
+        rows = ["".join(t for t, _ in row) for row in out["segments"]]
+        return sum(bin(ord(ch) - 0x2800).count("1") for r in rows for ch in r if 0x2800 <= ord(ch) <= 0x28FF)
+
+    off, both, y_only = dots(), dots(visible=True), dots(axis="y")
+    assert off < y_only < both, (off, y_only, both)
+
+
 def test_height_is_capped():
     from PIL import Image
 
