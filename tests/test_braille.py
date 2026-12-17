@@ -223,6 +223,25 @@ def test_boxplot_tick_labels_that_are_not_strings():
     assert "1" in text, text
 
 
+def test_legend_goes_where_matplotlib_put_it():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    for loc, want_top, want_left in [("upper right", True, False), ("upper left", True, True),
+                                     ("lower left", False, True), ("lower right", False, False)]:
+        fig, ax = plt.subplots()
+        ax.plot([0, 1], [0, 1], label="ramp")
+        ax.legend(loc=loc)
+        out = folio_braille.render_figure(fig, 60, 16)
+        plt.close(fig)
+        rows = ["".join(t for t, _ in row) for row in out["segments"]]
+        y = next(i for i, r in enumerate(rows) if "ramp" in r)
+        x = rows[y].index("ramp")
+        assert (y < len(rows) // 2) == want_top and (x < out["width"] // 2) == want_left, (loc, "\n".join(rows))
+
+
 def test_height_is_capped():
     from PIL import Image
 

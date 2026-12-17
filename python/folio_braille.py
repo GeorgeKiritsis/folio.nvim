@@ -356,12 +356,33 @@ def _draw_axes(canvas, ax, rect, renderer=None):
         xl = plain(ax.get_xlabel())
         canvas.text(left + max(0, (right - left - len(xl)) // 2), bottom + 2, xl[: x1 - x0])
 
-    # Legend, top right inside the plot area.
+    # Legend, where matplotlib put it (loc=, "best", bbox_to_anchor); top right without a draw.
     legend = ax.get_legend()
-    if legend is not None:
+    if legend is not None and legend.get_visible():
         handles = getattr(legend, "legend_handles", None) or getattr(legend, "legendHandles", [])
         entries = [(plain(t.get_text()), h) for t, h in zip(legend.get_texts(), handles)]
-        width = max((len(t) for t, _ in entries), default=0) + 2
+        width = max((len(t) for t, _ in entries), default=0) + 4  # " ━ label "
+        col, row = right - width, top
+        if renderer is not None and entries:
+            (u0, v0), (u1, v1) = from_display.transform(legend.get_window_extent(renderer).get_points())
+            # Our box is a different size than matplotlib's, so keep the edge it hugs.
+            cu, cv = (u0 + u1) / 2, (v0 + v1) / 2
+            if cu > 0.55:
+                col = int(round((X0 + u1 * span_x) / 2)) - width + 1
+            elif cu < 0.45:
+                col = int(round((X0 + u0 * span_x) / 2))
+            else:
+                col = int(round((X0 + cu * span_x) / 2)) - width // 2
+            if cv >= 0.5:
+                row = int((Y1 - v1 * span_y) / 4)
+            else:
+                row = int((Y1 - v0 * span_y) / 4) - len(entries) + 1
+            if 0 <= u0 and u1 <= 1:  # inside the axes: stay off the frame and tick labels
+                col = max(left, min(col, right + 1 - width))
+            if 0 <= v0 and v1 <= 1:
+                row = max(top, min(row, bottom - len(entries)))
+            col = max(0, min(col, canvas.width - width))
+            row = max(0, min(row, canvas.height - len(entries)))
         for k, (text, handle) in enumerate(entries):
             color = None
             for getter in ("get_color", "get_facecolor"):
@@ -369,8 +390,10 @@ def _draw_axes(canvas, ax, rect, renderer=None):
                     c = getattr(handle, getter)()
                     color = _mpl_hex(c[0] if hasattr(c, "ndim") and c.ndim == 2 else c)
                     break
-            canvas.text(right - width, top + k, "━", color)
-            canvas.text(right - width + 2, top + k, text)
+            # blank cells around the text, like matplotlib's legend background
+            canvas.text(col, row + k, " " * width)
+            canvas.text(col + 1, row + k, "━", color)
+            canvas.text(col + 3, row + k, text)
 
 
 def render_figure(fig, width=80, max_height=24):
