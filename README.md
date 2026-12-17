@@ -39,12 +39,12 @@
   <a href="#roadmap">Roadmap</a>
 </p>
 
-<p align="center"><img src="docs/screenshots/example-training.gif" alt="a loss curve updating while a training loop runs, with a tqdm bar and an array summary" width="80%"></p>
-<p align="center"><sub><a href="examples/training.ipynb"><code>examples/training.ipynb</code></a>: the loss curve redraws in place while the loop runs.</sub></p>
-
 ![four matplotlib subplots (waves, bars, scatter, histogram) drawn in braille under their notebook cell](docs/screenshots/hero-subplots.png)
 
 <p align="center"><sub>Four subplots from <a href="examples/subplots.ipynb"><code>examples/subplots.ipynb</code></a>, drawn with braille characters right under their cell.</sub></p>
+
+<p align="center"><img src="docs/screenshots/example-training.gif" alt="a loss curve updating while a training loop runs, with a tqdm bar and an array summary" width="80%"></p>
+<p align="center"><sub><a href="examples/training.ipynb"><code>examples/training.ipynb</code></a>: the loss curve redraws in place while the loop runs.</sub></p>
 
 ## Features
 
