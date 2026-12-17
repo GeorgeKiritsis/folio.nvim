@@ -236,8 +236,7 @@ def _draw_axes(canvas, ax, rect, renderer=None):
 
     x0, y0, x1, y1 = rect
     title = plain(ax.get_title())
-    top = y0 + (1 if title else 0)
-    bottom = y1 - 2 - (1 if ax.get_xlabel() else 0)  # last plot row; x tick labels go below it
+    ylabel = plain(ax.get_ylabel())
     to_axes = ax.transScale + ax.transLimits  # data -> 0..1 (handles log scales)
     from_display = ax.transAxes.inverted()  # display -> 0..1
 
@@ -245,6 +244,12 @@ def _draw_axes(canvas, ax, rect, renderer=None):
     label_w = max((len(t) for _, t in yticks), default=0)
     left = x0 + label_w + 1
     right = x1 - 1
+    # The y label goes across, above the y axis (stacked letters are hard to read), on
+    # the title's row when they don't meet.
+    title_col = left + max(0, (right - left - len(title)) // 2)
+    ylabel_row = y0 if not title or x0 + len(ylabel) < title_col else y0 + 1
+    top = max(y0 + (1 if title else 0), ylabel_row + 1 if ylabel else 0)
+    bottom = y1 - 2 - (1 if ax.get_xlabel() else 0)  # last plot row; x tick labels go below it
     if right - left < 4 or bottom - top < 2:
         return
 
@@ -360,7 +365,9 @@ def _draw_axes(canvas, ax, rect, renderer=None):
             last_end = col + len(text)
 
     if title:
-        canvas.text(left + max(0, (right - left - len(title)) // 2), y0, title[: x1 - x0])
+        canvas.text(title_col, y0, title[: x1 - x0])
+    if ylabel:
+        canvas.text(x0, ylabel_row, ylabel[: x1 - x0])
     if ax.get_xlabel():
         xl = plain(ax.get_xlabel())
         canvas.text(left + max(0, (right - left - len(xl)) // 2), bottom + 2, xl[: x1 - x0])

@@ -262,6 +262,27 @@ def test_grid():
     assert off < y_only < both, (off, y_only, both)
 
 
+def test_axis_labels():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    for title in ("", "training", "a title long enough to meet the y label"):
+        fig, ax = plt.subplots()
+        ax.plot([0, 1], [1, 0])
+        ax.set_title(title)
+        ax.set_xlabel("epoch")
+        ax.set_ylabel(r"$\sigma$ loss")
+        out = folio_braille.render_figure(fig, 80, 16)
+        plt.close(fig)
+        rows = ["".join(t for t, _ in row) for row in out["segments"]]
+        text = "\n".join(rows)
+        assert "σ loss" in text and "epoch" in text and title[:20] in text, text
+        y = next(i for i, r in enumerate(rows) if "σ loss" in r)
+        assert y < next(i for i, r in enumerate(rows) if "⢸" in r), text  # above the y axis
+
+
 def test_height_is_capped():
     from PIL import Image
 
