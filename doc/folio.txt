@@ -19,6 +19,7 @@ CONTENTS                                                      *folio-contents*
  11. Markdown and math ....................................... |folio-markdown|
  12. Configuration ........................................... |folio-config|
  13. Highlights .............................................. |folio-highlights|
+ 14. Papers with Scribe ...................................... |folio-scribe|
 
 ==============================================================================
 1. INTRODUCTION                                                  *folio-intro*
@@ -113,6 +114,10 @@ change it to move them all at once, e.g. `keymaps = { prefix = "<localleader>j" 
 
 *:NbImages* [braille | kitty | placeholder]
   How to draw images; no argument toggles braille / kitty. See |folio-images|.
+
+*:NbFigure* [{id}]
+  Mark the current code cell as figure {id} of the Scribe paper; no {id}
+  unmarks it. See |folio-scribe|.
 
 *:NbExport* [{format}]
   Write the notebook (as in the buffer) next to the file. {format}:
@@ -252,6 +257,7 @@ leave a blank line under it.
     strip_outputs = false,    -- :w without outputs (they stay on screen)
     plot = { width = 80, max_height = 24, mode = "auto" },  -- mode: "raster"
     tables = { max_rows = 20, max_cols = 30, max_cell_width = 30 },  -- or false
+    scribe = { enabled = true, cmd = nil },  -- |folio-scribe|
     keymaps = { prefix = "<leader>n", ... }, -- |folio-keys|; false disables one
   })
 <
@@ -264,10 +270,27 @@ All defined with `default`, so colorschemes can override them:
 FolioBorder FolioBorderActive FolioCount FolioRunning FolioLabel FolioOutput
 FolioOutputBorder FolioStderr FolioError FolioMuted FolioMarkdown
 FolioMarkdownHeading FolioKernelIdle FolioKernelBusy FolioKernelDead
-FolioPlot FolioTableHeader FolioToolbar FolioToolbarButton FolioProgress
+FolioPlot FolioTableHeader FolioToolbar FolioToolbarButton FolioProgress FolioTag
 FolioMarkdownH1 .. FolioMarkdownH6 FolioMarkdownBold FolioMarkdownItalic
 FolioMarkdownBoldItalic FolioMarkdownStrike FolioMarkdownCode FolioMarkdownLink
 FolioMarkdownQuote FolioMarkdownBullet FolioMarkdownMath FolioMarkdownRule
 FolioMarkdownCodeBlock
+
+==============================================================================
+14. PAPERS WITH SCRIBE                                          *folio-scribe*
+
+Scribe (https://github.com/Scribe-IDE/Scribe) is a LaTeX editor whose papers
+take their figures and numbers from notebooks: `\nbfig{id}` includes the
+figure a cell draws, `\nbval{name}` a value exported with `nbval("name", x)`.
+
+When a notebook inside a Scribe project (a folder with `.scribe/`) has a
+figure cell or calls `nbval`, `nbtable` or `nbmath`, |:w| runs it with
+`scribe --run-notebook`: figures and values are written, and an open Scribe
+compiles the paper. The toolbar shows `Scribe ● running`, `ok` or `failed`.
+
+|:NbFigure| marks a cell as a figure; its header then shows `→ id`.
+
+`scribe` is looked up in `scribe.cmd`, on $PATH, then in
+/Applications/Scribe.app. `scribe = { enabled = false }` turns this off.
 
  vim:tw=78:ts=8:ft=help:norl:

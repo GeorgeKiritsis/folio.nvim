@@ -32,6 +32,7 @@
   <a href="#toolbar">Toolbar</a> ·
   <a href="#plots">Plots</a> ·
   <a href="#export">Export</a> ·
+  <a href="#papers-with-scribe">Papers with Scribe</a> ·
   <a href="#tables">Tables</a> ·
   <a href="#gallery">Gallery</a> ·
   <a href="#configuration">Configuration</a> ·
@@ -73,6 +74,8 @@
   summaries (shape, dtype, device, min/max/mean) and the run time of every cell.
 - **Any kernel.** Pick a kernelspec, conda env or venv per notebook, or attach to a
   kernel that's already running, locally or on a GPU box over ssh.
+- **Notebooks behind a paper.** In a [Scribe](https://github.com/Scribe-IDE/Scribe)
+  project, `:w` puts the notebook's figures and numbers into the LaTeX paper.
 
 ## Screenshots
 
@@ -290,6 +293,27 @@ you are.
 outputs and execution counts, so git diffs only show code. The outputs stay on screen
 until you close the buffer.
 
+## Papers with Scribe
+
+[Scribe](https://github.com/Scribe-IDE/Scribe) is a LaTeX editor where the figures and
+numbers of a paper come from its notebooks: `\nbfig{fig-loss}` includes the figure a cell
+draws, and `\nbval{best-acc}` prints a value the notebook exported with
+`nbval("best-acc", acc)`. folio is the Neovim side of that.
+
+When a notebook inside a Scribe project (a folder with `.scribe/`) makes something for
+the paper, `:w` runs it with `scribe --run-notebook`: the figures are saved, the values
+updated, and a Scribe window that has the project open compiles, so the PDF follows the
+notebook while you stay in Neovim. The toolbar shows `Scribe ● running`, then `ok` or
+`failed` (the reason is in the message).
+
+- `:NbFigure fig-loss` marks the cell under the cursor as a figure of the paper (its
+  header shows `→ fig-loss`); `:NbFigure` with no id unmarks it. Scribe saves what the
+  cell draws as `figures/fig-loss.pdf`.
+- `nbval`, `nbtable` and `nbmath` work in folio's kernel too, where they just print.
+- folio finds `scribe` on your `PATH` or in `/Applications/Scribe.app`; set
+  `scribe = { cmd = "/path/to/scribe" }` otherwise, or `scribe = { enabled = false }` to
+  turn it off.
+
 ## Tables
 
 pandas `DataFrame`s and `Series` are drawn as tables: numbers right-aligned with the same
@@ -424,6 +448,7 @@ require("folio").setup({
     max_cols = 30,        -- wider frames: first and last columns (the window may fit fewer)
     max_cell_width = 30,
   },
+  scribe = { enabled = true, cmd = nil }, -- see Papers with Scribe
   keymaps = { prefix = "<leader>n", ... }, -- see Keys; false disables one
 })
 ```
@@ -432,7 +457,7 @@ Highlight groups (all `default`, so your colorscheme can override them): `FolioB
 `FolioBorderActive`, `FolioCount`, `FolioRunning`, `FolioLabel`, `FolioOutput`, `FolioOutputBorder`,
 `FolioStderr`, `FolioError`, `FolioMuted`, `FolioMarkdown`, `FolioMarkdownHeading`,
 `FolioKernelIdle`, `FolioKernelBusy`, `FolioKernelDead`, `FolioPlot`, `FolioTableHeader`,
-`FolioToolbar`, `FolioToolbarButton`, `FolioProgress`, and for rendered markdown
+`FolioToolbar`, `FolioToolbarButton`, `FolioProgress`, `FolioTag`, and for rendered markdown
 `FolioMarkdownH1`…`H6`, `FolioMarkdownBold`, `FolioMarkdownItalic`, `FolioMarkdownCode`,
 `FolioMarkdownLink`, `FolioMarkdownQuote`, `FolioMarkdownBullet`, `FolioMarkdownMath`,
 `FolioMarkdownRule`.
@@ -492,9 +517,10 @@ FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/run.lua       # e
 FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/features.lua  # data science features
 nvim --headless -u NONE -l tests/markdown.lua                                # markdown + LaTeX
 FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/output.lua    # images, export, strip
+nvim --headless -u NONE -l tests/scribe.lua                                  # Scribe papers
 ```
 
-All six run in CI on every push (Neovim stable and nightly).
+All seven run in CI on every push (Neovim stable and nightly).
 
 `tests/fixtures/sine.c` is the C braille plotter the Python port came from. The test
 checks that the port draws byte-for-byte the same sine wave.

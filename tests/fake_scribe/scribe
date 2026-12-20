@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stand-in for `scribe --run-notebook <file> --project <dir>` in tests: records its arguments.
+printf '%s\n' "$@" > "$FAKE_SCRIBE_LOG"
+if [ "${FAKE_SCRIBE_FAIL:-}" = 1 ]; then
+  echo "Traceback (most recent call last):" >&2
+  echo "ValueError: bad data" >&2
+  echo "Failed: notebooks/a.ipynb: ValueError: bad data"
+  exit 1
+fi
+echo "Ran notebooks/a.ipynb: 1 figure, 1 value."

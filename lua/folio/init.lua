@@ -31,6 +31,10 @@ M.config = {
   },
   completion = true, -- kernel completions in nvim-cmp (or 'omnifunc' without cmp)
   markdown = true, -- render markdown cells (and LaTeX math) while the cursor is elsewhere
+  -- Scribe projects (a folder with .scribe/): saving a notebook that makes figures or values for
+  -- the paper runs it with `scribe --run-notebook`. cmd: the scribe command (found on PATH or in
+  -- /Applications by default), a string or a list
+  scribe = { enabled = true, cmd = nil },
   keymaps = {
     -- "<prefix>" in any key below stands for this, so one line moves them all
     prefix = "<leader>n",
@@ -591,6 +595,38 @@ end
 
 --- Move the current cell past its neighbour (dir = -1 up, 1 down). :move keeps the
 --- extmarks, so outputs travel with the cell, and it's a single undo step.
+--- Mark the current code cell as a figure of the Scribe paper (`\nbfig{id}` shows it), change its
+--- id, or with no id unmark it.
+function A.figure(id)
+  local buf = api.nvim_get_current_buf()
+  local bst = M.buffers[buf]
+  local cell = current(buf)
+  if cell.type ~= "code" or not cell.key then
+    return vim.notify("folio: :NbFigure works on a code cell under a # %% header", vim.log.levels.WARN)
+  end
+  local st = bst.cells[cell.key]
+  local function set(new)
+    local meta = type(st.metadata) == "table" and st.metadata or {}
+    local scribe = type(meta.scribe) == "table" and meta.scribe or {}
+    scribe.figure = new
+    meta.scribe = next(scribe) and scribe or nil
+    st.metadata = next(meta) and meta or vim.empty_dict()
+    vim.bo[buf].modified = true
+    M.render(buf)
+  end
+  if id and id ~= "" then
+    return set(id)
+  end
+  if require("folio.scribe").figure(st.metadata) then
+    return set(nil)
+  end
+  vim.ui.input({ prompt = "Figure id (\\nbfig{id} in the paper): " }, function(input)
+    if input and vim.trim(input) ~= "" then
+      set(vim.trim(input))
+    end
+  end)
+end
+
 local function move(dir)
   local buf = api.nvim_get_current_buf()
   local cell, idx, cells = current(buf)
@@ -936,6 +972,9 @@ local function attach(buf)
     end,
     desc = "draw images as braille or as real images (kitty protocol)",
   })
+  api.nvim_buf_create_user_command(buf, "NbFigure", function(o)
+    A.figure(o.args)
+  end, { nargs = "?", desc = "mark the cell as a figure of the Scribe paper, or unmark it" })
   api.nvim_buf_create_user_command(buf, "NbView", function(o)
     A.view(o.args ~= "" and o.args or vim.fn.expand("<cword>"))
   end, { nargs = "?", desc = "open a DataFrame / array (any expression) in the data viewer" })
@@ -1138,6 +1177,11 @@ function M.write(buf, path)
     #doc.cells,
     M.config.strip_outputs and ", outputs stripped" or ""
   ))
+  if path == vim.fn.fnamemodify(api.nvim_buf_get_name(buf), ":p") then
+    require("folio.scribe").on_save(M.buffers[buf], path, doc, M.config.scribe, function()
+      vim.cmd.redrawstatus({ bang = true })
+    end)
+  end
 end
 
 --- Statusline helper: "python3 ● idle" for notebook buffers, "" otherwise.

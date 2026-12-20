@@ -59,6 +59,10 @@ function M.render()
   end
   parts[#parts + 1] = button(TYPE_BUTTON, (compact and cell_type:sub(1, 2) or cell_type) .. " ▾")
 
+  if bst.scribe then
+    local hl = ({ running = "FolioKernelBusy", ok = "FolioKernelIdle" })[bst.scribe] or "FolioKernelDead"
+    parts[#parts + 1] = ("%%#FolioMuted# Scribe %%#%s#● %s "):format(hl, bst.scribe)
+  end
   parts[#parts + 1] = "%="
   parts[#parts + 1] = ("%%%d@v:lua.FolioToolbarClick@%%#FolioMuted#%s %%#%s#● %s %%X"):format(
     KERNEL_BUTTON,

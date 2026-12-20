@@ -14,6 +14,7 @@ local LINKS = {
   FolioCount = "Number",
   FolioRunning = "DiagnosticWarn",
   FolioLabel = "Special",
+  FolioTag = "Special",
   FolioOutput = "Normal",
   FolioOutputBorder = "FloatBorder", -- fg only
   FolioStderr = "DiagnosticWarn",
@@ -388,6 +389,10 @@ local function header_chunks(cell, st, width, kernel, style, hl)
     local secs = st.running and st.started_at and (vim.uv.now() - st.started_at) / 1000 or st.elapsed
     if secs then
       push(" · " .. M.duration(secs), st.running and "FolioRunning" or "FolioMuted")
+    end
+    local figure = require("folio.scribe").figure(st.metadata)
+    if figure then
+      push(" → " .. figure, "FolioTag") -- a figure of the Scribe paper
     end
   else
     push(cell.type, "FolioLabel")
