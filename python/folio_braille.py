@@ -249,7 +249,19 @@ def _draw_axes(canvas, ax, rect, renderer=None):
     title_col = left + max(0, (right - left - len(title)) // 2)
     ylabel_row = y0 if not title or x0 + len(ylabel) < title_col else y0 + 1
     top = max(y0 + (1 if title else 0), ylabel_row + 1 if ylabel else 0)
-    bottom = y1 - 2 - (1 if ax.get_xlabel() else 0)  # last plot row; x tick labels go below it
+    # x tick labels: across, or with plt.xticks(rotation=...) one letter per row, slanting
+    # (up to the right, ending at the tick; or down from it) or straight down from 75°
+    xticks = _ticks(ax.xaxis, *ax.get_xlim())
+    shown = [t for t in ax.xaxis.get_majorticklabels() if t.get_visible() and t.get_text()]
+    rotation = (shown[0].get_rotation() + 90) % 180 - 90 if shown else 0  # -90..90
+    slant = 0 if abs(rotation) < 15 else 1 if 15 <= rotation < 75 else -1 if -75 < rotation <= -15 else 2
+    # They may take a third of the height; longer ones go across instead, where a label
+    # that doesn't fit is left out rather than cut (a date without its day says nothing).
+    longest = max((len(t) for _, t in xticks), default=0)
+    if longest > max(2, (y1 - y0) // 3):
+        slant = 0
+    xtick_rows = longest if slant else 1
+    bottom = y1 - 1 - xtick_rows - (1 if ax.get_xlabel() else 0)  # last plot row; x tick labels go below it
     if right - left < 4 or bottom - top < 2:
         return
 
@@ -356,8 +368,19 @@ def _draw_axes(canvas, ax, rect, renderer=None):
         if top <= row <= bottom:
             canvas.text(left - 1 - len(text), row, text)
     last_end = -1
-    for v, text in _ticks(ax.xaxis, *ax.get_xlim()):
+    for v, text in xticks:
         (tx, _), = to_axes.transform([(v, ax.get_ylim()[0])])
+        if slant:
+            at = int(round((X0 + tx * span_x) / 2))
+            if at <= last_end:
+                continue
+            last_end = at
+            for k, ch in enumerate(text):
+                if slant == 1:  # reads up to the right and ends under the tick
+                    canvas.text(at - len(text) + 1 + k, bottom + len(text) - k, ch)
+                else:
+                    canvas.text(at + (k if slant == -1 else 0), bottom + 1 + k, ch)
+            continue
         col = int(round((X0 + tx * span_x) / 2)) - len(text) // 2
         col = max(x0, min(col, x1 - len(text)))
         if col > last_end:
@@ -370,7 +393,7 @@ def _draw_axes(canvas, ax, rect, renderer=None):
         canvas.text(x0, ylabel_row, ylabel[: x1 - x0])
     if ax.get_xlabel():
         xl = plain(ax.get_xlabel())
-        canvas.text(left + max(0, (right - left - len(xl)) // 2), bottom + 2, xl[: x1 - x0])
+        canvas.text(left + max(0, (right - left - len(xl)) // 2), bottom + 1 + xtick_rows, xl[: x1 - x0])
 
     # Legend, where matplotlib put it (loc=, "best", bbox_to_anchor); top right without a draw.
     legend = ax.get_legend()

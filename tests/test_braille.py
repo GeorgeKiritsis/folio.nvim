@@ -283,6 +283,38 @@ def test_axis_labels():
         assert y < next(i for i, r in enumerate(rows) if "⢸" in r), text  # above the y axis
 
 
+def test_rotated_x_tick_labels():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    def rows(names, rotation):
+        fig, ax = plt.subplots()
+        ax.bar(names, range(1, len(names) + 1))
+        ax.tick_params(axis="x", labelrotation=rotation)
+        out = folio_braille.render_figure(fig, 60, 20)
+        plt.close(fig)
+        return ["".join(t for t, _ in row) for row in out["segments"]]
+
+    names = ["cat", "dog", "bird", "fish", "frog", "mouse", "horse"]
+    for rotation in (45, 90, -45):
+        r = rows(names, rotation)
+        below = r[next(i for i, row in enumerate(r) if "⣀" in row) + 1:]
+        columns = ["".join(row[c] for row in below if c < len(row)) for c in range(len(r[0]))]
+        diagonals = ["".join(row[c + k] for k, row in enumerate(below) if 0 <= c + k < len(row))
+                     for c in range(-len(below), len(r[0]))]
+        diagonals += ["".join(row[c - k] for k, row in enumerate(below) if 0 <= c - k < len(row))
+                      for c in range(len(r[0]) + len(below))]
+        found = columns + diagonals + [d[::-1] for d in diagonals]
+        for name in names:  # every label, whole, one letter per row
+            assert any(name in f.replace("⠀", "") for f in found), (rotation, name, "\n".join(r))
+
+    # too long to stand up: across, whole, some left out
+    r = rows(["2026-01-0%d" % i for i in range(1, 8)], 45)
+    assert "2026-01-01" in "\n".join(r) and "…" not in "\n".join(r), "\n".join(r)
+
+
 def test_height_is_capped():
     from PIL import Image
 
