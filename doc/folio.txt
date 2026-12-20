@@ -288,7 +288,9 @@ figure cell or calls `nbval`, `nbtable` or `nbmath`, |:w| runs it with
 `scribe --run-notebook`: figures and values are written, and an open Scribe
 compiles the paper. The toolbar shows `Scribe ● running`, `ok` or `failed`.
 
-|:NbFigure| marks a cell as a figure; its header then shows `→ id`.
+|:NbFigure| marks a cell as a figure; its header then shows `→ id`. The
+kernel starts in the project's folder, as Scribe's runs do, so relative paths
+mean the same file in both.
 
 `scribe` is looked up in `scribe.cmd`, on $PATH, then in
 /Applications/Scribe.app. `scribe = { enabled = false }` turns this off.

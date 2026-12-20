@@ -1,9 +1,9 @@
 -- Notebooks of a Scribe project run with `scribe --run-notebook` on save (no kernel needed):
---   nvim --headless -u NONE -l tests/scribe.lua
+--   FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/scribe.lua
 vim.opt.rtp:prepend(vim.fn.getcwd())
 vim.cmd("runtime plugin/folio.lua")
 local folio = require("folio")
-folio.setup({ scribe = { cmd = vim.fn.getcwd() .. "/tests/fake_scribe/scribe" } })
+folio.setup({ python = vim.env.FOLIO_PYTHON, scribe = { cmd = vim.fn.getcwd() .. "/tests/fake_scribe/scribe" } })
 local api = vim.api
 
 local failures = 0
@@ -115,6 +115,37 @@ vim.fn.delete(log)
 vim.cmd.write()
 vim.wait(300)
 check("no run outside a Scribe project", ran() == nil, ran())
+
+local scribe = require("folio.scribe")
+check("kernel starts in the project", scribe.kernel_cwd(path, folio.config.scribe) == root, scribe.kernel_cwd(path, folio.config.scribe))
+check("outside a project: beside the notebook", scribe.kernel_cwd(outside, folio.config.scribe) == vim.fs.dirname(outside))
+check("turned off: beside the notebook", scribe.kernel_cwd(path, { enabled = false }) == root .. "/notebooks")
+
+-- 5. the kernel: started in the project, with nbval printing (needs FOLIO_PYTHON) --------
+if vim.env.FOLIO_PYTHON then
+  local kpath = root .. "/notebooks/kernel.ipynb"
+  vim.fn.writefile({ "x" }, root .. "/marker.txt")
+  notebook(kpath, { { source = "import os\nprint(os.path.exists('marker.txt'))\nnbval('answer', 42, unit='m')" } })
+  vim.cmd.edit(kpath)
+  local kbuf = api.nvim_get_current_buf()
+  api.nvim_win_set_cursor(0, { 2, 0 })
+  vim.cmd("NbRun")
+  local text = ""
+  vim.wait(60000, function()
+    local bst = folio.buffers[kbuf]
+    for _, st in pairs(bst.cells) do
+      for _, o in ipairs(st.outputs or {}) do
+        text = text .. (type(o.text) == "table" and table.concat(o.text) or o.text or "")
+      end
+    end
+    return text:find("answer", 1, true) ~= nil or text:find("Error", 1, true) ~= nil
+  end, 100)
+  check("kernel runs in the project folder", text:find("True", 1, true) ~= nil, text)
+  check("nbval prints in the kernel", text:find("answer = 42 m", 1, true) ~= nil, text)
+  vim.cmd("NbShutdown")
+else
+  print("skip kernel checks (no FOLIO_PYTHON)")
+end
 
 local exports = require("folio.scribe").exports
 check("my_nbval( isn't nbval(", not exports({ cells = { { cell_type = "code", source = "my_nbval('x', 1)" } } }))

@@ -46,4 +46,4 @@ jobs:
         run: FOLIO_PYTHON=$(which python) nvim --headless -u NONE -l tests/output.lua
 
       - name: papers with Scribe (neovim)
-        run: nvim --headless -u NONE -l tests/scribe.lua
+        run: FOLIO_PYTHON=$(which python) nvim --headless -u NONE -l tests/scribe.lua

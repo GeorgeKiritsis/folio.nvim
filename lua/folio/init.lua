@@ -369,7 +369,7 @@ function kernel(buf)
       python = python(),
       name = bst.kernel_name,
       kernel_python = bst.kernel_python,
-      cwd = vim.fn.fnamemodify(bst.path, ":p:h"),
+      cwd = require("folio.scribe").kernel_cwd(vim.fn.fnamemodify(bst.path, ":p"), M.config.scribe),
       display = {
         plot = M.config.images ~= "placeholder" and M.config.plot.mode ~= "raster" and {
           width = M.config.plot.width,
@@ -379,6 +379,7 @@ function kernel(buf)
           max_rows = M.config.tables.max_rows,
           max_cols = M.config.tables.max_cols,
         } or vim.NIL,
+        scribe = M.config.scribe.enabled ~= false and require("folio.scribe").project(bst.path) ~= nil,
       },
       on_event = function(ev)
         on_event(buf, ev)

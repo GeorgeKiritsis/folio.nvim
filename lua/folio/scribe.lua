@@ -11,6 +11,14 @@ function M.project(path)
   return found and vim.fs.dirname(found) or nil
 end
 
+--- Where the kernel of the notebook at `path` starts: the project's folder in a Scribe project,
+--- as in Scribe (its runs and its kernel start there, so `data/x.csv` means the same file in
+--- both), else the notebook's own folder.
+function M.kernel_cwd(path, config)
+  local root = config and config.enabled ~= false and M.project(path)
+  return root or vim.fs.dirname(path)
+end
+
 local APP = "Scribe.app/Contents/MacOS/scribe"
 
 --- The scribe command as a list, or nil: `cmd` from the config, else on PATH, else the macOS app.

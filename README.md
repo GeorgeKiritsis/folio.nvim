@@ -309,7 +309,10 @@ notebook while you stay in Neovim. The toolbar shows `Scribe ● running`, then 
 - `:NbFigure fig-loss` marks the cell under the cursor as a figure of the paper (its
   header shows `→ fig-loss`); `:NbFigure` with no id unmarks it. Scribe saves what the
   cell draws as `figures/fig-loss.pdf`.
-- `nbval`, `nbtable` and `nbmath` work in folio's kernel too, where they just print.
+- The kernel starts in the project's folder, as Scribe's runs do, so a path like
+  `data/results.csv` means the same file in both.
+- `nbval`, `nbtable` and `nbmath` exist in folio's kernel too, as in Scribe's: running a cell
+  prints the value, and `:w` is what sends it to the paper.
 - folio finds `scribe` on your `PATH` or in `/Applications/Scribe.app`; set
   `scribe = { cmd = "/path/to/scribe" }` otherwise, or `scribe = { enabled = false }` to
   turn it off.
@@ -517,7 +520,7 @@ FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/run.lua       # e
 FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/features.lua  # data science features
 nvim --headless -u NONE -l tests/markdown.lua                                # markdown + LaTeX
 FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/output.lua    # images, export, strip
-nvim --headless -u NONE -l tests/scribe.lua                                  # Scribe papers
+FOLIO_PYTHON=.venv/bin/python nvim --headless -u NONE -l tests/scribe.lua    # Scribe papers
 ```
 
 All seven run in CI on every push (Neovim stable and nightly).

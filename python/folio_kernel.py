@@ -37,14 +37,19 @@ def _formatter(mime, method):
     return Formatter
 
 
-def install(plot=None, table=None, array=True):
-    """plot: {"width", "max_height"} or None; table: {"max_rows", "max_cols"} or None."""
+def install(plot=None, table=None, array=True, scribe=False):
+    """plot: {"width", "max_height"} or None; table: {"max_rows", "max_cols"} or None;
+    scribe: the notebook is in a Scribe project, so nbval / nbmath / nbtable exist."""
     from IPython import get_ipython
 
     ip = get_ipython()
     if ip is None:
         return
     formatters = ip.display_formatter.formatters
+
+    if scribe:
+        for helper in (nbval, nbmath, nbtable):
+            ip.user_ns.setdefault(helper.__name__, helper)
 
     if plot and PLOT_MIME not in formatters:
         try:
@@ -89,6 +94,26 @@ def install(plot=None, table=None, array=True):
         formatters[ARRAY_MIME] = fmt
 
     _patch_tqdm()
+
+
+# -- Scribe -----------------------------------------------------------------------
+# As in Scribe's own kernel: here they only show the value; running the notebook with Scribe
+# (on :w) is what writes it to the paper.
+
+def nbval(name, value, raw=False, unit=None, err=None, sig=None):
+    shown = str(value) if err is None else "%s +- %s" % (value, err)
+    print("%s = %s%s" % (name, shown, " " + unit if unit else ""))
+    return value
+
+
+def nbmath(name, expr):
+    print("%s = %s" % (name, expr))
+    return expr
+
+
+def nbtable(name, rows, header=None):
+    print("%s:" % name)
+    print(rows)
 
 
 # -- tqdm -------------------------------------------------------------------------
